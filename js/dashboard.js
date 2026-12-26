@@ -3,10 +3,56 @@ let currentStatusFilter = 'all';
 let currentClientFilter = 'all';
 let currentSearchQuery = '';
 
+function getDashboardUserContext() {
+    const rawRole = localStorage.getItem('siim_user_role') || localStorage.getItem('heyServiceRole') || '';
+    const role = typeof window.normalizeUserRole === 'function'
+        ? window.normalizeUserRole(rawRole)
+        : String(rawRole).toLowerCase().trim();
+    const companyId = (localStorage.getItem('siim_company_id') || '').trim();
+    const companyName = (localStorage.getItem('siim_company_name') || localStorage.getItem('heyServiceCompany') || '').trim();
+    return { role, companyId, companyName };
+}
+
+function getIsolatedGreaseSites() {
+    if (typeof SITE_DATA === 'undefined' || !Array.isArray(SITE_DATA)) return [];
+    if (typeof window.getClientIsolatedSites === 'function') {
+        return window.getClientIsolatedSites(SITE_DATA);
+    }
+    const { role, companyId, companyName } = getDashboardUserContext();
+    if (role !== 'client') return SITE_DATA;
+    if (!companyId) return [];
+    const cleanId = companyId.toLowerCase();
+    const cleanName = companyName.toLowerCase().replace(/[^a-z0-9]/g, '');
+    return SITE_DATA.filter(site => {
+        if (site.company_id && String(site.company_id).toLowerCase() === cleanId) return true;
+        if (site.id && String(site.id).toLowerCase() === cleanId) return true;
+        if (cleanName) {
+            const siteBrandClean = String(site.brand || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+            if (siteBrandClean && (siteBrandClean === cleanName || cleanName.includes(siteBrandClean) || siteBrandClean.includes(cleanName))) {
+                return true;
+            }
+        }
+        return false;
+    });
+}
+
 document.addEventListener('DOMContentLoaded', () => {
-    const role = localStorage.getItem('heyServiceRole') || 'user';
+    const { role } = getDashboardUserContext();
     const badge = document.getElementById('roleBadge');
-    if (badge) badge.textContent = role === 'engineer' ? 'Engineer Mode' : 'Client Mode';
+    if (badge) {
+        badge.textContent = typeof window.getSIIMProfileSubtitle === 'function'
+            ? window.getSIIMProfileSubtitle()
+            : (role === 'admin' ? 'Administrator' : (role === 'engineer' ? 'SIIM Field Engineer' : 'Client Account'));
+    }
+
+    // Hide corporate client switcher & admin/engineer controls for client accounts
+    if (role === 'client') {
+        const clientFilterEl = document.getElementById('greaseClientFilter');
+        if (clientFilterEl) clientFilterEl.style.display = 'none';
+        document.querySelectorAll('.engineer-only, .admin-only').forEach(el => {
+            el.style.display = 'none';
+        });
+    }
 
     // Initialize 7-metric stats counts & filter events
     updateStatusCounts();
@@ -98,18 +144,8 @@ function matchesStatus(site, filter) {
 }
 
 function updateStatusCounts() {
-    let total = 0, compliant = 0, monitor = 0, actionDue = 0, highRisk = 0, offline = 0;
-
-    if (typeof SITE_DATA !== 'undefined' && Array.isArray(SITE_DATA)) {
-        total = SITE_DATA.length;
-        SITE_DATA.forEach(s => {
-            const cat = getSiteCategory(s);
-            if (cat === 'compliant') compliant++;
-            else if (cat === 'monitor') monitor++;
-            else if (cat === 'action-due') actionDue++;
-            else if (cat === 'high-risk') highRisk++;
-        });
-    }
+    const { role, companyId } = getDashboardUserContext();
+    const allowedSites = getIsolatedGreaseSites();
 
     const elemTotal = document.getElementById('statTotalSites');
     const elemCompliant = document.getElementById('statCompliant');
@@ -119,15 +155,37 @@ function updateStatusCounts() {
     const elemOffline = document.getElementById('statOffline');
     const elemPct = document.getElementById('statCompliancePct');
 
-    if (elemTotal) elemTotal.textContent = total || 40;
-    if (elemCompliant) elemCompliant.textContent = compliant || 12;
-    if (elemMonitor) elemMonitor.textContent = monitor || 5;
-    if (elemActionDue) elemActionDue.textContent = actionDue || 15;
-    if (elemHighRisk) elemHighRisk.textContent = highRisk || 8;
-    if (elemOffline) elemOffline.textContent = offline || 0;
+    if (role === 'client' && (!companyId || allowedSites.length === 0)) {
+        if (elemTotal) elemTotal.textContent = '0';
+        if (elemCompliant) elemCompliant.textContent = '0';
+        if (elemMonitor) elemMonitor.textContent = '0';
+        if (elemActionDue) elemActionDue.textContent = '0';
+        if (elemHighRisk) elemHighRisk.textContent = '0';
+        if (elemOffline) elemOffline.textContent = '0';
+        if (elemPct) elemPct.textContent = '--';
+        return;
+    }
+
+    let total = 0, compliant = 0, monitor = 0, actionDue = 0, highRisk = 0, offline = 0;
+
+    total = allowedSites.length;
+    allowedSites.forEach(s => {
+        const cat = getSiteCategory(s);
+        if (cat === 'compliant') compliant++;
+        else if (cat === 'monitor') monitor++;
+        else if (cat === 'action-due') actionDue++;
+        else if (cat === 'high-risk') highRisk++;
+    });
+
+    if (elemTotal) elemTotal.textContent = total;
+    if (elemCompliant) elemCompliant.textContent = compliant;
+    if (elemMonitor) elemMonitor.textContent = monitor;
+    if (elemActionDue) elemActionDue.textContent = actionDue;
+    if (elemHighRisk) elemHighRisk.textContent = highRisk;
+    if (elemOffline) elemOffline.textContent = offline;
 
     if (elemPct) {
-        elemPct.textContent = '61.5%';
+        elemPct.textContent = total > 0 ? `${(((compliant + monitor) / total) * 100).toFixed(1)}%` : '--';
     }
 }
 
@@ -168,13 +226,50 @@ function renderAllSites() {
         const container = document.getElementById('allSitesContainer') || document.getElementById('sitesGrid') || document.querySelector('.sites-container');
         if (!container) return;
         container.innerHTML = '';
-        const role = localStorage.getItem('heyServiceRole') || 'admin';
-        const assignedBrand = localStorage.getItem('heyServiceBrand') || 'all';
-        const company = localStorage.getItem('heyServiceCompany') || '';
-        const grouped = (typeof getGroupedByBrand === 'function') ? getGroupedByBrand() : {};
 
-        // If user has a specific brand assigned, show a welcome banner
-        if (role === 'user' && assignedBrand && assignedBrand !== 'all') {
+        const { role, companyId, companyName } = getDashboardUserContext();
+        const clientFilterEl = document.getElementById('greaseClientFilter');
+        const toolbarEl = document.querySelector('.grease-toolbar');
+
+        // Enforce Client Facility Isolation
+        if (role === 'client') {
+            if (clientFilterEl) clientFilterEl.style.display = 'none';
+            if (!companyId) {
+                if (toolbarEl) toolbarEl.style.display = 'none';
+                container.innerHTML = `
+                    <div class="unassigned-facility-state" style="text-align: center; padding: 4rem 1.5rem; color: #cbd5e1; background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(255, 90, 0, 0.35); border-radius: 14px; max-width: 720px; margin: 1.5rem auto;">
+                        <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="#f97316" stroke-width="1.75" style="margin-bottom: 1rem;"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                        <h3 style="color: #ffffff; font-size: 1.25rem; margin: 0 0 0.5rem 0;">No facility assigned to your account yet.</h3>
+                        <p style="font-size: 0.95rem; color: #94a3b8; margin: 0;">Contact your SIIM administrator.</p>
+                    </div>
+                `;
+                return;
+            }
+        }
+
+        const allowedSites = getIsolatedGreaseSites();
+
+        if (role === 'client' && allowedSites.length === 0) {
+            container.innerHTML = `
+                <div class="unassigned-facility-state" style="text-align: center; padding: 4rem 1.5rem; color: #cbd5e1; background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(255, 90, 0, 0.35); border-radius: 14px; max-width: 720px; margin: 1.5rem auto;">
+                    <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="#f97316" stroke-width="1.75" style="margin-bottom: 1rem;"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                    <h3 style="color: #ffffff; font-size: 1.25rem; margin: 0 0 0.5rem 0;">No facility assigned to your account yet.</h3>
+                    <p style="font-size: 0.95rem; color: #94a3b8; margin: 0;">No ventilation facilities are currently linked to ${companyName || 'your company'}. Contact your SIIM administrator.</p>
+                </div>
+            `;
+            return;
+        }
+
+        // Group allowed sites by brand
+        const brandsToShow = {};
+        allowedSites.forEach(site => {
+            const b = site.brand || 'Facility';
+            if (!brandsToShow[b]) brandsToShow[b] = [];
+            brandsToShow[b].push(site);
+        });
+
+        // If client has an assigned company, show a scoped welcome banner
+        if (role === 'client' && companyName) {
             const banner = document.createElement('div');
             banner.className = 'welcome-banner';
             banner.innerHTML = `
@@ -182,22 +277,17 @@ function renderAllSites() {
                     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
                 </div>
                 <div>
-                    <h3 class="welcome-title">Welcome, ${company || assignedBrand} Manager</h3>
-                    <p class="welcome-text">You are viewing all <strong>${assignedBrand}</strong> locations assigned to your account.</p>
+                    <h3 class="welcome-title">${companyName} Facilities</h3>
+                    <p class="welcome-text">You are viewing monitored ventilation locations assigned to <strong>${companyName}</strong>.</p>
                 </div>
             `;
             container.appendChild(banner);
         }
 
-        // Filter brands: users only see their assigned brand
-        const brandsToShow = (role === 'user' && assignedBrand && assignedBrand !== 'all')
-            ? { [assignedBrand]: grouped[assignedBrand] || [] }
-            : grouped;
-
         let totalRendered = 0;
 
         for (const brand in brandsToShow) {
-            if (currentClientFilter !== 'all' && brand !== currentClientFilter) continue;
+            if (role !== 'client' && currentClientFilter !== 'all' && brand !== currentClientFilter) continue;
             const sites = brandsToShow[brand];
             if (!sites || sites.length === 0) continue;
 
@@ -285,7 +375,7 @@ function renderAllSites() {
                     <p style="font-size: 0.9rem; margin-top: 0.35rem;">No duct telemetry matching your active filter criteria.</p>
                 </div>
             `;
-        } else {
+        } else if (role !== 'client') {
             renderCustomSites();
         }
     } catch (err) {
@@ -294,6 +384,8 @@ function renderAllSites() {
 }
 
 function renderCustomSites() {
+    const { role } = getDashboardUserContext();
+    if (role === 'client') return;
     const customSites = JSON.parse(localStorage.getItem('heyCustomSites') || '[]');
     if (customSites.length === 0) return;
     const container = document.getElementById('allSitesContainer') || document.getElementById('sitesGrid') || document.querySelector('.sites-container');

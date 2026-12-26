@@ -107,23 +107,108 @@ window.ensureAdminModalsExist = function() {
     }
 };
 
+// Dynamic Role / Company Display Label Helper
+window.getSIIMProfileSubtitle = function(roleOverride, companyOverride) {
+    const rawRole = roleOverride !== undefined
+        ? roleOverride
+        : (localStorage.getItem('siim_user_role') || localStorage.getItem('heyServiceRole') || '');
+    const role = normalizeUserRole(rawRole);
+
+    if (role === 'admin') return 'Administrator';
+    if (role === 'engineer') return 'SIIM Field Engineer';
+    if (role === 'client') {
+        const companyName = String(
+            companyOverride !== undefined
+                ? companyOverride
+                : (localStorage.getItem('siim_company_name') || localStorage.getItem('heyServiceCompany') || '')
+        ).trim();
+        if (companyName && companyName.toLowerCase() !== 'siim client' && companyName.toLowerCase() !== 'siim') {
+            return companyName;
+        }
+        return 'Client Account';
+    }
+    return 'Client Account';
+};
+
+// Update all profile dropdown & header role/company subtitle elements dynamically
+window.updateProfileLabels = function() {
+    const subtitle = window.getSIIMProfileSubtitle();
+    const displayName = localStorage.getItem('heyServiceFullName') || localStorage.getItem('heyServiceUser') || 'User';
+
+    document.querySelectorAll('#dropdownUsernameText').forEach(el => {
+        el.textContent = displayName;
+    });
+    document.querySelectorAll('#dropdownRoleSubtitle, .profile-subtitle').forEach(el => {
+        el.textContent = subtitle;
+    });
+};
+
+// Shared Client Facility Isolation Filter Helper
+window.getClientIsolatedSites = function(sitesList) {
+    const allSites = Array.isArray(sitesList) ? sitesList : [];
+    const rawRole = localStorage.getItem('siim_user_role') || localStorage.getItem('heyServiceRole') || '';
+    const role = normalizeUserRole(rawRole);
+
+    if (role !== 'client') {
+        return allSites;
+    }
+
+    const companyId = (localStorage.getItem('siim_company_id') || '').trim();
+    const companyName = (localStorage.getItem('siim_company_name') || localStorage.getItem('heyServiceCompany') || '').trim();
+
+    // Strict isolation: if company_id is empty/null, never return other companies' facilities
+    if (!companyId) {
+        return [];
+    }
+
+    const cleanId = companyId.toLowerCase();
+    const cleanName = companyName.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+    return allSites.filter(site => {
+        if (!site) return false;
+        if (site.company_id && String(site.company_id).toLowerCase() === cleanId) return true;
+        if (site.id && String(site.id).toLowerCase() === cleanId) return true;
+        if (cleanName) {
+            const siteBrandClean = String(site.brand || site.name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+            if (siteBrandClean && (siteBrandClean === cleanName || cleanName.includes(siteBrandClean) || siteBrandClean.includes(cleanName))) {
+                return true;
+            }
+        }
+        return false;
+    });
+};
+
 // Helper to extract authenticated SIIM session
 window.getSIIMSession = function() {
     if (sessionStorage.getItem('siim_logged_out') === 'true') {
         return null;
     }
 
-    // 1. Check explicit siim_session object in localStorage
+    // 1. Check explicit siim_session in localStorage ('active' string or JSON object)
+    const raw = localStorage.getItem('siim_session');
+    if (raw === 'active') {
+        const rawStored = localStorage.getItem('siim_user_role') || localStorage.getItem('heyServiceRole') || '';
+        const role = normalizeUserRole(rawStored) || 'client';
+        if (role === 'pending') return null;
+        const fullName = localStorage.getItem('heyServiceFullName') || (role === 'admin' ? 'Administrator' : 'User');
+        const email = localStorage.getItem('heyServiceUser') || '';
+        const companyId = localStorage.getItem('siim_company_id') || '';
+        const companyName = localStorage.getItem('siim_company_name') || localStorage.getItem('heyServiceCompany') || '';
+        return { role, fullName, email, companyId, companyName, active: true };
+    }
+
     try {
-        const raw = localStorage.getItem('siim_session');
         if (raw) {
             const parsed = JSON.parse(raw);
             if (parsed && (parsed.role || (parsed.user && parsed.user.role))) {
                 const rawRole = parsed.role || parsed.user.role;
                 const role = normalizeUserRole(rawRole);
+                if (role === 'pending') return null;
                 const fullName = parsed.fullName || (parsed.user && (parsed.user.full_name || parsed.user.name)) || localStorage.getItem('heyServiceFullName') || 'User';
                 const email = parsed.email || (parsed.user && parsed.user.email) || localStorage.getItem('heyServiceUser') || '';
-                return { role, fullName, email, session: parsed };
+                const companyId = parsed.companyId || parsed.company_id || localStorage.getItem('siim_company_id') || '';
+                const companyName = parsed.companyName || parsed.company_name || parsed.company || localStorage.getItem('siim_company_name') || localStorage.getItem('heyServiceCompany') || '';
+                return { role, fullName, email, companyId, companyName, session: parsed, active: true };
             }
         }
     } catch (e) {}
@@ -131,11 +216,39 @@ window.getSIIMSession = function() {
     // 2. Check official stored role keys
     const rawStored = localStorage.getItem('siim_user_role') || localStorage.getItem('heyServiceRole') || '';
     const storedRole = normalizeUserRole(rawStored);
-    if (storedRole) {
-        const fullName = localStorage.getItem('heyServiceFullName') || (storedRole === 'admin' ? 'John Oyetola Admin' : 'User');
+    if (storedRole && storedRole !== 'pending') {
+        const fullName = localStorage.getItem('heyServiceFullName') || (storedRole === 'admin' ? 'Administrator' : 'User');
         const email = localStorage.getItem('heyServiceUser') || '';
-        return { role: storedRole, fullName: fullName, email: email };
+        const companyId = localStorage.getItem('siim_company_id') || '';
+        const companyName = localStorage.getItem('siim_company_name') || localStorage.getItem('heyServiceCompany') || '';
+        return { role: storedRole, fullName, email, companyId, companyName, active: true };
     }
+
+    // 3. Check if a valid Supabase auth token exists in localStorage
+    try {
+        for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (k && ((k.startsWith('sb-') && k.endsWith('-auth-token')) || k === 'supabase.auth.token')) {
+                const sbRaw = localStorage.getItem(k);
+                if (sbRaw) {
+                    const sbParsed = JSON.parse(sbRaw);
+                    const sbUser = sbParsed?.user || sbParsed?.currentSession?.user;
+                    const hasToken = !!(sbParsed?.access_token || sbParsed?.currentSession?.access_token);
+                    if (sbUser && hasToken) {
+                        const meta = sbUser.user_metadata || {};
+                        const role = normalizeUserRole(meta.role || localStorage.getItem('siim_user_role') || localStorage.getItem('heyServiceRole')) || 'client';
+                        if (role !== 'pending') {
+                            const fullName = meta.full_name || meta.name || localStorage.getItem('heyServiceFullName') || (sbUser.email ? sbUser.email.split('@')[0] : 'User');
+                            const email = sbUser.email || localStorage.getItem('heyServiceUser') || '';
+                            const companyId = localStorage.getItem('siim_company_id') || meta.company_id || '';
+                            const companyName = localStorage.getItem('siim_company_name') || localStorage.getItem('heyServiceCompany') || meta.company || '';
+                            return { role, fullName, email, companyId, companyName, active: true };
+                        }
+                    }
+                }
+            }
+        }
+    } catch (e) {}
 
     return null;
 };
@@ -165,7 +278,8 @@ window.protectRoute = function() {
             return false;
         }
 
-        const role = (localStorage.getItem('siim_user_role') || '').toLowerCase().trim();
+        const rawRole = localStorage.getItem('siim_user_role') || localStorage.getItem('heyServiceRole') || '';
+        const role = normalizeUserRole(rawRole);
 
         // Only redirect to 'pending-approval.html' if role === 'pending'
         if (role === 'pending') {
@@ -197,6 +311,8 @@ window.checkAuth = window.protectRoute;
         const savedReg = localStorage.getItem('siim_registered_users');
         localStorage.removeItem('siim_session');
         localStorage.removeItem('siim_user_role');
+        localStorage.removeItem('siim_company_id');
+        localStorage.removeItem('siim_company_name');
         localStorage.removeItem('heyServiceRole');
         localStorage.removeItem('heyServiceUser');
         localStorage.removeItem('heyServiceFullName');
@@ -319,7 +435,7 @@ window.renderDynamicNavbar = function() {
                 ${pendingApprovalsHtml}
                 <li><a href="support.html" class="nav-link">Support</a></li>
                 <li class="drawer-cta-item">
-                    <button type="button" class="drawer-cta drawer-cta-logout" id="drawerLogoutBtn">Logout</button>
+                    <button type="button" class="drawer-cta drawer-cta-logout" id="drawerLogoutBtn">Log Out</button>
                 </li>
             `;
         }
@@ -328,7 +444,7 @@ window.renderDynamicNavbar = function() {
             rightContainer.innerHTML = `
                 <div class="nav-right-controls-group" style="display: flex; align-items: center; gap: 1rem;">
                     ${themeSwitchHtml}
-                    <button id="logoutBtn" type="button" class="btn-logout" style="padding: 0.5rem 1.1rem; font-size: 14px; font-weight: 600; border-radius: 8px;">Logout</button>
+                    <button id="logoutBtn" type="button" class="btn-logout" style="padding: 0.5rem 1.1rem; font-size: 14px; font-weight: 600; border-radius: 8px;">Log Out</button>
                 </div>
             `;
         }
@@ -378,7 +494,7 @@ window.renderDynamicNavbar = function() {
         }
 
     } else if (role === 'admin') {
-        // Authenticated Admin Navigation (other admin pages)
+        // Authenticated Admin Navigation (all dashboards & portal pages)
         if (typeof window.ensureAdminModalsExist === 'function') {
             window.ensureAdminModalsExist();
         }
@@ -398,7 +514,7 @@ window.renderDynamicNavbar = function() {
                 </li>
                 <li><a href="support.html" class="nav-link ${currentPage === 'support.html' ? 'active' : ''}">Support</a></li>
                 <li class="drawer-cta-item">
-                    <button type="button" class="drawer-cta drawer-cta-logout" id="drawerLogoutBtnAdmin">Logout</button>
+                    <button type="button" class="drawer-cta drawer-cta-logout" id="drawerLogoutBtnAdmin">Log Out</button>
                 </li>
             `;
         }
@@ -407,7 +523,7 @@ window.renderDynamicNavbar = function() {
             rightContainer.innerHTML = `
                 <div class="nav-right-controls-group" style="display: flex; align-items: center; gap: 1rem;">
                     ${themeSwitchHtml}
-                    <button id="logoutBtn" type="button" class="btn-logout" style="padding: 0.5rem 1.1rem; font-size: 14px; font-weight: 600; border-radius: 8px;">Logout</button>
+                    <button id="logoutBtn" type="button" class="btn-logout" style="padding: 0.5rem 1.1rem; font-size: 14px; font-weight: 600; border-radius: 8px;">Log Out</button>
                 </div>
             `;
         }
@@ -439,26 +555,79 @@ window.renderDynamicNavbar = function() {
         }
 
     } else if (role === 'engineer') {
-        if (logoLink) logoLink.setAttribute('href', 'engineer-portal.html');
+        if (logoLink) logoLink.setAttribute('href', 'systems.html');
         if (navLinksContainer) {
             navLinksContainer.innerHTML = `
                 <li><a href="index.html" class="nav-link ${currentPage === 'index.html' ? 'active' : ''}">Home</a></li>
+                <li><a href="systems.html" class="nav-link ${currentPage === 'systems.html' ? 'active' : ''}">Systems</a></li>
                 <li><a href="engineer-portal.html" class="nav-link ${currentPage === 'engineer-portal.html' ? 'active' : ''}" id="navEngineerPortal">Engineer Portal</a></li>
+                <li><a href="support.html" class="nav-link ${currentPage === 'support.html' ? 'active' : ''}">Support</a></li>
                 <li class="drawer-cta-item">
-                    <button type="button" class="drawer-cta drawer-cta-logout" id="drawerLogoutBtnEng" onclick="if (window.logout) window.logout(event);">Logout</button>
+                    <button type="button" class="drawer-cta drawer-cta-logout" id="drawerLogoutBtnEng">Log Out</button>
                 </li>
             `;
         }
         if (rightContainer) {
             rightContainer.innerHTML = `
-                <div class="nav-right-controls-group" style="display: flex; align-items: center; gap: 0.85rem;">
-                    <button id="logoutBtn" onclick="window.logout && window.logout(event)" class="btn-logout">Logout</button>
+                <div class="nav-right-controls-group" style="display: flex; align-items: center; gap: 1rem;">
                     ${themeSwitchHtml}
-                    <div class="user-profile-badge" style="display: flex; align-items: center; gap: 0.6rem;">
-                        <span style="font-weight: 700; font-size: 0.85rem; color: #ffffff;">${fullName} (Field Engineer)</span>
-                    </div>
+                    <button id="logoutBtn" type="button" class="btn-logout" style="padding: 0.5rem 1.1rem; font-size: 14px; font-weight: 600; border-radius: 8px;">Log Out</button>
                 </div>
             `;
+        }
+
+        const logoutBtn = document.getElementById('logoutBtn');
+        if (logoutBtn) {
+            logoutBtn.onclick = function(e) {
+                if (window.logout) window.logout(e);
+            };
+        }
+
+        const drawerLogoutBtnEng = document.getElementById('drawerLogoutBtnEng');
+        if (drawerLogoutBtnEng) {
+            drawerLogoutBtnEng.onclick = function(e) {
+                if (window.logout) window.logout(e);
+            };
+        }
+
+    } else if (session || role === 'client') {
+        // Authenticated Client Navigation (displays Log Out across all dashboards & portal views)
+        if (logoLink) {
+            logoLink.setAttribute('href', 'systems.html');
+        }
+
+        if (navLinksContainer) {
+            navLinksContainer.innerHTML = `
+                <li><a href="index.html" class="nav-link ${currentPage === 'index.html' ? 'active' : ''}">Home</a></li>
+                <li><a href="systems.html" class="nav-link ${currentPage === 'systems.html' ? 'active' : ''}">Systems</a></li>
+                <li><a href="support.html" class="nav-link ${currentPage === 'support.html' ? 'active' : ''}">Support</a></li>
+                <li class="drawer-cta-item">
+                    <button type="button" class="drawer-cta drawer-cta-logout" id="drawerLogoutBtnClient">Log Out</button>
+                </li>
+            `;
+        }
+
+        if (rightContainer) {
+            rightContainer.innerHTML = `
+                <div class="nav-right-controls-group" style="display: flex; align-items: center; gap: 1rem;">
+                    ${themeSwitchHtml}
+                    <button id="logoutBtn" type="button" class="btn-logout" style="padding: 0.5rem 1.1rem; font-size: 14px; font-weight: 600; border-radius: 8px;">Log Out</button>
+                </div>
+            `;
+        }
+
+        const logoutBtn = document.getElementById('logoutBtn');
+        if (logoutBtn) {
+            logoutBtn.onclick = function(e) {
+                if (window.logout) window.logout(e);
+            };
+        }
+
+        const drawerLogoutBtnClient = document.getElementById('drawerLogoutBtnClient');
+        if (drawerLogoutBtnClient) {
+            drawerLogoutBtnClient.onclick = function(e) {
+                if (window.logout) window.logout(e);
+            };
         }
 
     } else {
@@ -861,45 +1030,123 @@ document.addEventListener('DOMContentLoaded', () => {
         badge.textContent = displayName;
     });
 
-    if (window.supabaseClient && window.supabaseClient.auth) {
-        window.supabaseClient.auth.getUser().then(({ data }) => {
-            if (data && data.user) {
-                const meta = data.user.user_metadata || {};
-                const name = meta.full_name || meta.name || (data.user.email ? data.user.email.split('@')[0] : null);
+    if (window.supabaseClient && window.supabaseClient.auth && sessionStorage.getItem('siim_logged_out') !== 'true') {
+        window.supabaseClient.auth.getSession().then(async ({ data }) => {
+            const activeSession = data && data.session ? data.session : null;
+            if (activeSession && activeSession.user) {
+                const user = activeSession.user;
+                const meta = user.user_metadata || {};
+                const name = meta.full_name || meta.name || (user.email ? user.email.split('@')[0] : null);
                 if (name) {
                     localStorage.setItem('heyServiceFullName', name);
                     document.querySelectorAll('#userBadge, #roleBadge').forEach(badge => {
                         badge.textContent = name;
                     });
                 }
+                if (user.email) {
+                    localStorage.setItem('heyServiceUser', user.email);
+                }
+
+                // Ensure siim_session is marked active when a valid Supabase session exists
+                const currentPageName = window.location.pathname.toLowerCase().split('/').filter(Boolean).pop() || 'index.html';
+                const isAuthScreen = currentPageName.includes('login') || currentPageName.includes('signup') || currentPageName.includes('pending-approval');
+                if (!isAuthScreen && localStorage.getItem('siim_session') !== 'active') {
+                    localStorage.setItem('siim_session', 'active');
+                }
+
+                // Hydrate role + company_id + company_name from Supabase if not yet cached
+                try {
+                    const { data: prof } = await window.supabaseClient
+                        .from('profiles')
+                        .select('*')
+                        .eq('id', user.id)
+                        .maybeSingle();
+                    if (prof) {
+                        const normRole = normalizeUserRole(prof.role || meta.role || localStorage.getItem('siim_user_role'));
+                        if (normRole && normRole !== 'pending') {
+                            localStorage.setItem('siim_user_role', normRole);
+                            localStorage.setItem('heyServiceRole', normRole);
+                        }
+                        if (prof.company_id !== undefined) {
+                            localStorage.setItem('siim_company_id', prof.company_id || '');
+                        }
+                        let resolvedCompanyName = prof.company_name || prof.company || localStorage.getItem('siim_company_name') || '';
+                        if (prof.company_id) {
+                            try {
+                                const { data: compRow } = await window.supabaseClient
+                                    .from('companies')
+                                    .select('*')
+                                    .eq('id', prof.company_id)
+                                    .maybeSingle();
+                                if (compRow) {
+                                    resolvedCompanyName = compRow.name || compRow.company_name || compRow.title || resolvedCompanyName;
+                                }
+                            } catch (e) {}
+                        }
+                        if (resolvedCompanyName !== undefined) {
+                            localStorage.setItem('siim_company_name', resolvedCompanyName || '');
+                            localStorage.setItem('heyServiceCompany', resolvedCompanyName || '');
+                        }
+                    }
+                } catch (e) {}
+
+                if (!isAuthScreen && typeof window.renderDynamicNavbar === 'function') {
+                    window.renderDynamicNavbar();
+                }
+                if (typeof window.updateProfileLabels === 'function') {
+                    window.updateProfileLabels();
+                }
+                if (typeof window.updateStatusCounts === 'function') {
+                    window.updateStatusCounts();
+                }
+                if (typeof window.renderAllSites === 'function') {
+                    window.renderAllSites();
+                }
+                if (typeof window.updateWaterStatusCounts === 'function') {
+                    window.updateWaterStatusCounts();
+                }
+                if (typeof window.renderWaterGrid === 'function') {
+                    window.renderWaterGrid();
+                }
             }
         }).catch(() => {});
     }
 
-    // Role applier (Handles view based on stored role)
-    const currentRole = localStorage.getItem('heyServiceRole');
+    // Role applier (Handles view based on stored normalized role)
+    const rawCurrentRole = localStorage.getItem('siim_user_role') || localStorage.getItem('heyServiceRole') || '';
+    const currentRole = normalizeUserRole(rawCurrentRole);
     if (currentRole) {
         document.body.setAttribute('data-role', currentRole);
 
         // Update navigation UI conditionally based on role
         const engOnlyItems = document.querySelectorAll('.engineer-only');
+        const adminOnlyItems = document.querySelectorAll('.admin-only');
         const clientOnlyItems = document.querySelectorAll('.client-only');
 
-        if (currentRole === 'user' || currentRole === 'client') {
+        if (currentRole === 'client') {
             engOnlyItems.forEach(item => item.style.display = 'none');
+            adminOnlyItems.forEach(item => item.style.display = 'none');
             clientOnlyItems.forEach(item => item.style.display = 'block');
         } else if (currentRole === 'engineer') {
             engOnlyItems.forEach(item => item.style.display = 'block');
+            adminOnlyItems.forEach(item => item.style.display = 'none');
+            clientOnlyItems.forEach(item => item.style.display = 'none');
+        } else if (currentRole === 'admin') {
+            engOnlyItems.forEach(item => item.style.display = 'block');
+            adminOnlyItems.forEach(item => item.style.display = 'block');
             clientOnlyItems.forEach(item => item.style.display = 'none');
         }
     }
 
-    // Render Dynamic Role-Based Navbar
+    // Render Dynamic Role-Based Navbar & Profile Labels
     if (typeof window.renderDynamicNavbar === 'function') {
         window.renderDynamicNavbar();
     }
     if (typeof window.highlightActiveNavLink === 'function') {
         window.highlightActiveNavLink();
+    }
+    if (typeof window.updateProfileLabels === 'function') {
+        window.updateProfileLabels();
     }
 
     // === Login Welcome Banner (dashboard page) ===
@@ -907,16 +1154,16 @@ document.addEventListener('DOMContentLoaded', () => {
     if (welcomeBanner) {
         const bannerShown = sessionStorage.getItem('welcomeBannerShown');
         if (!bannerShown) {
-            const user    = localStorage.getItem('heyServiceUser')    || 'User';
-            const role    = localStorage.getItem('heyServiceRole')    || 'user';
-            const company = localStorage.getItem('heyServiceCompany') || 'SIIM';
-            const roleLabel = role === 'engineer' ? 'Engineer (Admin)' : 'Client';
+            const user    = localStorage.getItem('heyServiceFullName') || localStorage.getItem('heyServiceUser') || 'User';
+            const roleLabel = window.getSIIMProfileSubtitle();
+            const company = localStorage.getItem('siim_company_name') || localStorage.getItem('heyServiceCompany') || '';
+            const subLine = (currentRole === 'client' && company) ? `${user} &mdash; ${company}` : user;
 
             welcomeBanner.innerHTML = `
                 <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
                 <div>
                     <strong>Logged in as: ${roleLabel}</strong><br>
-                    <span>${user} &mdash; ${company}</span>
+                    <span>${subLine}</span>
                 </div>
                 <button class="welcome-banner-close" onclick="this.parentElement.style.display='none'" aria-label="Dismiss">&times;</button>
             `;
@@ -1047,8 +1294,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
             // Simple mock search index mapping keywords to pages
             const index = [
-                { url: 'dashboard.html', terms: ['dashboard', 'sites', 'north', 'east', 'west', 'south', 'status', 'overview', 'monitored'] },
-                { url: 'site-details.html', terms: ['details', 'demister', 'emergency', 'report', 'gauge', 'temperature', 'latency', 'cleaning'] },
+                { url: 'dashboard.html', terms: ['dashboard', 'sites', 'status', 'overview', 'monitored', 'details', 'demister', 'emergency', 'report', 'gauge', 'temperature', 'latency', 'cleaning'] },
+                { url: 'water-dashboard.html', terms: ['water', 'drainage', 'hydraulic', 'pipeline', 'flow', 'valve'] },
                 { url: 'login.html', terms: ['login', 'account', 'password', 'sign'] },
                 { url: 'index.html', terms: ['home', 'monitoring', 'features', 'alert', 'operations', 'visualize'] }
             ];
@@ -1277,11 +1524,14 @@ document.addEventListener('DOMContentLoaded', () => {
     const alarmToggles = document.querySelectorAll('#alarmToggle');
     const alarmModals = document.querySelectorAll('#alarmSummaryModal');
 
-    // Grab the literal logged in user from caching engine natively
-    const storedUsername = localStorage.getItem('heyServiceUser') || 'Demo User';
+    // Grab the logged-in display name and dynamic role/company subtitle
+    const storedUsername = localStorage.getItem('heyServiceFullName') || localStorage.getItem('heyServiceUser') || 'User';
 
-    // Inject literal username strictly into the dropdowns
+    // Inject display name & dynamic role/company subtitle into all profile dropdowns
     dropdownUsernameTexts.forEach(txt => txt.textContent = storedUsername);
+    if (typeof window.updateProfileLabels === 'function') {
+        window.updateProfileLabels();
+    }
 
     // Profile Dropdown Interactions
     profileWidgets.forEach((widget, index) => {
@@ -1289,7 +1539,7 @@ document.addEventListener('DOMContentLoaded', () => {
             e.stopPropagation(); // prevent window click closure immediately
             const dropdown = profileDropdowns[index];
             if (dropdown) {
-                const isHidden = dropdown.style.display === 'none';
+                const isHidden = window.getComputedStyle(dropdown).display === 'none';
                 // Toggle display cleanly without destroying styles
                 dropdown.style.display = isHidden ? 'block' : 'none';
                 widget.style.borderColor = isHidden ? 'var(--theme-secondary)' : 'var(--border-color)';
@@ -2567,10 +2817,42 @@ async function loadTelemetryData(mode = 'live', customDate = null) {
     const returnBtn = document.getElementById('returnToLiveBtn');
     window.currentTelemetryMode = mode;
 
+    // Enforce Client Facility Isolation before querying Supabase or falling back to simulation
+    const rawRole = localStorage.getItem('siim_user_role') || localStorage.getItem('heyServiceRole') || '';
+    const activeRole = normalizeUserRole(rawRole);
+    const clientCompanyId = (localStorage.getItem('siim_company_id') || '').trim();
+
+    if (activeRole === 'client' && !clientCompanyId) {
+        if (typeof window.pauseTelemetrySimulation === 'function') window.pauseTelemetrySimulation();
+        if (typeof window.pauseWaterTelemetrySimulation === 'function') window.pauseWaterTelemetrySimulation();
+        if (window.activeTelemetrySimulationInterval) {
+            clearInterval(window.activeTelemetrySimulationInterval);
+            window.activeTelemetrySimulationInterval = null;
+        }
+        if (returnBtn) returnBtn.style.display = 'none';
+        window.currentTelemetryDataset = [];
+        window.currentTelemetryLabel = 'Unassigned';
+        resetTelemetryKpisToEmpty(systemType);
+        const canvas = document.getElementById('liveAirflowChart') ||
+                       document.getElementById('liveWaterAcousticChart') ||
+                       document.querySelector('canvas');
+        if (canvas) {
+            drawNoDataOnCanvas(canvas, 'No facility assigned to your account yet. Contact your SIIM administrator.');
+        }
+        updateTelemetryBadge('historical', 'NO FACILITY ASSIGNED');
+        return;
+    }
+
     if (mode === 'live') {
         if (returnBtn) returnBtn.style.display = 'none';
 
         if (!window.supabaseClient) {
+            if (activeRole === 'client') {
+                window.currentTelemetryDataset = [];
+                resetTelemetryKpisToEmpty(systemType);
+                updateTelemetryBadge('historical', 'NO TELEMETRY AVAILABLE');
+                return;
+            }
             console.warn('Supabase client not loaded, falling back to simulation.');
             if (typeof window.startTelemetrySimulation === 'function') window.startTelemetrySimulation();
             if (typeof window.startWaterTelemetrySimulation === 'function') window.startWaterTelemetrySimulation();
@@ -2579,10 +2861,16 @@ async function loadTelemetryData(mode = 'live', customDate = null) {
         }
 
         try {
-            const { data: rows, error } = await window.supabaseClient
+            let liveQuery = window.supabaseClient
                 .from('telemetry_readings')
                 .select('*')
-                .eq('system_type', systemType)
+                .eq('system_type', systemType);
+
+            if (activeRole === 'client' && clientCompanyId) {
+                liveQuery = liveQuery.eq('company_id', clientCompanyId);
+            }
+
+            const { data: rows, error } = await liveQuery
                 .order('created_at', { ascending: false })
                 .limit(50);
 
@@ -2607,6 +2895,9 @@ async function loadTelemetryData(mode = 'live', customDate = null) {
                     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'telemetry_readings' }, (payload) => {
                         if (window.currentTelemetryMode !== 'live') return;
                         const newRow = payload.new;
+                        if (activeRole === 'client' && clientCompanyId) {
+                            if (!newRow || String(newRow.company_id || '') !== clientCompanyId) return;
+                        }
                         if (newRow && (!newRow.system_type || newRow.system_type === systemType)) {
                             window.currentTelemetryDataset.push(newRow);
                             if (window.currentTelemetryDataset.length > 100) {
@@ -2617,7 +2908,7 @@ async function loadTelemetryData(mode = 'live', customDate = null) {
                     })
                     .subscribe();
             } else {
-                // 0 rows returned: simulation fallback
+                // 0 rows returned: simulation fallback (for admins/engineers or assigned client sites)
                 if (typeof window.startTelemetrySimulation === 'function') window.startTelemetrySimulation();
                 if (typeof window.startWaterTelemetrySimulation === 'function') window.startWaterTelemetrySimulation();
                 updateTelemetryBadge('sim', 'SIMULATION MODE');
@@ -2684,12 +2975,18 @@ async function loadTelemetryData(mode = 'live', customDate = null) {
         }
 
         try {
-            const { data: rows, error } = await window.supabaseClient
+            let histQuery = window.supabaseClient
                 .from('telemetry_readings')
                 .select('*')
                 .eq('system_type', systemType)
                 .gte('created_at', startISO)
-                .lte('created_at', endISO)
+                .lte('created_at', endISO);
+
+            if (activeRole === 'client' && clientCompanyId) {
+                histQuery = histQuery.eq('company_id', clientCompanyId);
+            }
+
+            const { data: rows, error } = await histQuery
                 .order('created_at', { ascending: true })
                 .limit(2000);
 

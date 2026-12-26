@@ -36,7 +36,8 @@ window.protectRoute = function() {
             return false;
         }
 
-        const role = (localStorage.getItem('siim_user_role') || '').toLowerCase().trim();
+        const rawRole = localStorage.getItem('siim_user_role') || localStorage.getItem('heyServiceRole') || '';
+        const role = normalizeUserRole(rawRole);
 
         // Only redirect to 'pending-approval.html' if role === 'pending'
         if (role === 'pending') {
@@ -65,6 +66,8 @@ window.checkAuth = window.protectRoute;
         const savedReg = localStorage.getItem('siim_registered_users');
         localStorage.removeItem('siim_session');
         localStorage.removeItem('siim_user_role');
+        localStorage.removeItem('siim_company_id');
+        localStorage.removeItem('siim_company_name');
         localStorage.removeItem('heyServiceRole');
         localStorage.removeItem('heyServiceUser');
         localStorage.removeItem('heyServiceFullName');
@@ -114,28 +117,23 @@ window.handleRoleRouting = function(user) {
         return;
     }
 
-    const siteId = (user && (user.site_id || user.siteId)) ? (user.site_id || user.siteId) : (localStorage.getItem('heyServiceSiteId') || 'wagamama-leeds');
-    const company = (user && user.company) ? user.company : 'SIIM Client';
+    const siteId = (user && (user.site_id || user.siteId)) ? (user.site_id || user.siteId) : '';
+    const companyId = (user && (user.company_id || user.companyId)) ? (user.company_id || user.companyId) : (localStorage.getItem('siim_company_id') || '');
+    const companyName = (user && (user.company_name || user.companyName || user.company)) ? (user.company_name || user.companyName || user.company) : (localStorage.getItem('siim_company_name') || '');
     const email = (user && user.email) ? user.email : 'user@theheygroup.net';
     const fullName = (user && (user.full_name || user.name)) ? (user.full_name || user.name) : (email.includes('@') ? email.split('@')[0] : 'User');
 
     // Persist official session variables only for approved roles
-    const sessionPayload = {
-        role: userRole,
-        email: email,
-        fullName: fullName,
-        company: company,
-        siteId: siteId,
-        timestamp: Date.now()
-    };
-    localStorage.setItem('siim_session', JSON.stringify(sessionPayload));
+    localStorage.setItem('siim_session', 'active');
     localStorage.setItem('siim_user_role', userRole);
+    localStorage.setItem('siim_company_id', companyId || '');
+    localStorage.setItem('siim_company_name', companyName || '');
     localStorage.setItem('heyServiceRole', userRole);
     localStorage.setItem('heyServiceUser', email);
     localStorage.setItem('heyServiceFullName', fullName);
-    localStorage.setItem('heyServiceCompany', company);
-    localStorage.setItem('heyServiceSiteId', siteId);
-    localStorage.setItem('heyServiceBrand', userRole === 'client' ? siteId : 'all');
+    localStorage.setItem('heyServiceCompany', companyName || '');
+    localStorage.setItem('heyServiceSiteId', siteId || '');
+    localStorage.setItem('heyServiceBrand', userRole === 'client' ? (companyName || companyId || '') : 'all');
 
     // Clear logged out flag on successful role routing
     sessionStorage.removeItem('siim_logged_out');
@@ -145,15 +143,8 @@ window.handleRoleRouting = function(user) {
         badge.textContent = fullName;
     });
 
-    // Route strictly based on the authenticated role:
-    if (userRole === 'admin') {
-        window.location.href = 'systems.html';
-    } else if (userRole === 'engineer') {
-        window.location.href = 'engineer-portal.html';
-    } else {
-        const targetSiteId = user.site_id || user.siteId || localStorage.getItem('heyServiceSiteId') || 'wagamama-leeds';
-        window.location.href = `custom-site.html?id=${encodeURIComponent(targetSiteId)}`;
-    }
+    // Route all approved roles to the unified Systems Gateway (no legacy/hardcoded facility redirect)
+    window.location.href = 'systems.html';
 };
 
 // 2. Strict Supabase Email & Password Sign In (Synchronous Gate)
@@ -180,38 +171,76 @@ window.signInWithEmail = async function(email, password) {
         userRole = authData.user.user_metadata.role;
     }
 
-    // Query Supabase profiles table:
-    const { data: profile, error: profErr } = await supabaseClient
-        .from('profiles')
-        .select('*')
-        .eq('id', authData.user.id)
-        .maybeSingle();
+    // Query Supabase profiles table (including id, email, role, company_id and any profile fields):
+    let profile = null;
+    let profErr = null;
+    {
+        const res = await supabaseClient
+            .from('profiles')
+            .select('*')
+            .eq('id', authData.user.id)
+            .maybeSingle();
+        profile = res.data;
+        profErr = res.error;
+    }
+    if (profErr && !profile) {
+        const fallbackRes = await supabaseClient
+            .from('profiles')
+            .select('id, email, role, company_id')
+            .eq('id', authData.user.id)
+            .maybeSingle();
+        profile = fallbackRes.data;
+        profErr = fallbackRes.error;
+    }
 
     if (profErr) {
         console.error("Supabase Profiles Fetch Error (Check RLS):", profErr);
     }
 
-    if (profile && profile.role) {
-        userRole = profile.role;
+    const finalProfile = profile || {};
+
+    if (finalProfile.role) {
+        userRole = finalProfile.role;
     }
 
     // Normalize role string:
+    const normalized = normalizeUserRole(userRole);
     const clean = String(userRole || '').toLowerCase().trim();
-    let normalized = '';
-    if (clean.startsWith('admin')) normalized = 'admin';
-    else if (clean.includes('engineer')) normalized = 'engineer';
-    else if (clean.includes('client') || clean.includes('customer')) normalized = 'client';
+
+    // Resolve company_id and company name (from profiles or lookup in 'companies' table)
+    const companyId = finalProfile?.company_id || '';
+    let companyName = finalProfile?.company_name || finalProfile?.company || authData.user?.user_metadata?.company_name || authData.user?.user_metadata?.company || '';
+
+    if (companyId) {
+        try {
+            const { data: companyRow, error: compErr } = await supabaseClient
+                .from('companies')
+                .select('*')
+                .eq('id', companyId)
+                .maybeSingle();
+            if (!compErr && companyRow) {
+                const resolvedName = companyRow.name || companyRow.company_name || companyRow.title || companyRow.brand || '';
+                if (resolvedName) {
+                    companyName = resolvedName;
+                }
+            }
+        } catch (compLookupErr) {
+            console.warn("SIIM Auth: companies table lookup skipped/failed:", compLookupErr);
+        }
+    }
 
     console.log("SIIM Auth Evaluation:", {
         userId: authData.user.id,
         email: authData.user.email,
         rawRole: userRole,
         normalizedRole: normalized,
-        tableProfile: profile
+        companyId: companyId || null,
+        companyName: companyName || null,
+        tableProfile: finalProfile
     });
 
     // Check if account is actually pending:
-    if (!normalized || clean.startsWith('pending')) {
+    if (!normalized || normalized === 'pending' || clean.startsWith('pending') || (normalized !== 'admin' && normalized !== 'engineer' && normalized !== 'client')) {
         console.warn("User has no approved role. Redirecting to pending-approval.html");
         await supabaseClient.auth.signOut();
         localStorage.clear();
@@ -221,15 +250,17 @@ window.signInWithEmail = async function(email, password) {
         return;
     }
 
-    // Populate user details for navbar and facilities
-    const fullName = profile?.full_name || authData.user?.user_metadata?.full_name || email.split('@')[0];
-    const company = profile?.company || authData.user?.user_metadata?.company || 'SIIM Client';
-    const siteId = profile?.site_id || localStorage.getItem('heyServiceSiteId') || 'wagamama-leeds';
+    // Populate user details & company isolation keys
+    const fullName = finalProfile?.full_name || authData.user?.user_metadata?.full_name || (authData.user.email ? authData.user.email.split('@')[0] : 'User');
+    const siteId = finalProfile?.site_id || '';
+
+    localStorage.setItem('siim_company_id', finalProfile?.company_id || '');
+    localStorage.setItem('siim_company_name', companyName || '');
     localStorage.setItem('heyServiceUser', authData.user.email);
     localStorage.setItem('heyServiceFullName', fullName);
-    localStorage.setItem('heyServiceCompany', company);
+    localStorage.setItem('heyServiceCompany', companyName || '');
     localStorage.setItem('heyServiceSiteId', siteId);
-    localStorage.setItem('heyServiceBrand', normalized === 'client' ? siteId : 'all');
+    localStorage.setItem('heyServiceBrand', normalized === 'client' ? (companyName || companyId || '') : 'all');
 
     // Set authenticated state:
     localStorage.setItem('siim_session', 'active');
@@ -237,9 +268,9 @@ window.signInWithEmail = async function(email, password) {
     localStorage.setItem('heyServiceRole', normalized);
     sessionStorage.removeItem('siim_logged_out');
 
-    // Proceed directly to portal hub:
+    // Proceed directly to unified portal hub:
     window.location.href = 'systems.html';
-    return { user: authData.user, role: normalized };
+    return { user: authData.user, role: normalized, company_id: finalProfile?.company_id || '', company_name: companyName || '' };
 };
 
 // 3. Supabase Email Registration (Step 1: Create Account)

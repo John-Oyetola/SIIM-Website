@@ -34,7 +34,41 @@
 
     <!-- Water Dashboard Main Content -->
     <main class="container dashboard-main" style="flex: 1; padding: 2.5rem 1rem;">
-        
+
+        <!-- Top Utility Bar (Back to Systems Gateway & Profile Avatar — All Roles) -->
+        <div class="dashboard-toolbar" style="margin-bottom: 1.5rem; display: flex; align-items: center; justify-content: space-between;">
+            <div class="toolbar-nav">
+                <a href="systems.html" id="backToSystemsBtn" class="back-link" style="display: inline-flex; align-items: center; gap: 0.4rem; color: #f97316; text-decoration: none; font-weight: 600; font-size: 0.9rem;">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M19 12H5"></path>
+                        <path d="M12 19l-7-7 7-7"></path>
+                    </svg>
+                    Back to Systems Gateway
+                </a>
+            </div>
+
+            <div class="toolbar-tools" style="display: flex; align-items: center; gap: 1rem;">
+                <div class="profile-widget profile-avatar" title="View Profile" style="cursor: pointer;">
+                    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon-teal">
+                        <circle cx="12" cy="12" r="10"></circle>
+                        <circle cx="12" cy="10" r="3"></circle>
+                        <path d="M7 20.662V19a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v1.662"></path>
+                    </svg>
+                </div>
+            </div>
+        </div>
+
+        <!-- Local Profile Dropdown Modal -->
+        <div id="profileDropdown" class="profile-dropdown">
+            <div class="profile-img-wrap">
+                <img src="Images/user.png" alt="Profile UI Image" class="profile-img"
+                    onerror="this.src='data:image/svg+xml;utf8,<svg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 24 24\' fill=\'none\' stroke=\'%231a56db\' stroke-width=\'2\'><circle cx=\'12\' cy=\'12\' r=\'10\'/><circle cx=\'12\' cy=\'10\' r=\'3\'/><path d=\'M7 20.662V19a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v1.662\'/></svg>'">
+            </div>
+            <div id="dropdownUsernameText" class="profile-name">User</div>
+            <div id="dropdownRoleSubtitle" class="profile-subtitle"></div>
+            <button class="btn btn-primary profile-signout" onclick="logout()">Log Out</button>
+        </div>
+
         <!-- Header & Breadcrumb Hierarchy -->
         <div class="dashboard-header-section" style="margin-bottom: 2rem;">
             <div class="breadcrumb-container" style="margin-bottom: 0.5rem;">
@@ -184,13 +218,46 @@
     <!-- Supabase CDN + Scripts -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="js/supabase-config.js"></script>
-    <script src="js/auth.js"></script>
+    <script src="js/auth.js?v=25"></script>
     <script src="js/site-data.js"></script>
-    <script src="js/main.js?v=22"></script>
+    <script src="js/main.js?v=25"></script>
     <script>
         let currentStatusFilter = 'all';
         let currentRegionFilter = 'all';
         let currentSearchQuery = '';
+
+        function getWaterUserContext() {
+            const rawRole = localStorage.getItem('siim_user_role') || localStorage.getItem('heyServiceRole') || '';
+            const role = typeof window.normalizeUserRole === 'function'
+                ? window.normalizeUserRole(rawRole)
+                : String(rawRole).toLowerCase().trim();
+            const companyId = (localStorage.getItem('siim_company_id') || '').trim();
+            const companyName = (localStorage.getItem('siim_company_name') || localStorage.getItem('heyServiceCompany') || '').trim();
+            return { role, companyId, companyName };
+        }
+
+        function getIsolatedWaterSites() {
+            if (typeof SITE_DATA === 'undefined' || !Array.isArray(SITE_DATA)) return [];
+            if (typeof window.getClientIsolatedSites === 'function') {
+                return window.getClientIsolatedSites(SITE_DATA);
+            }
+            const { role, companyId, companyName } = getWaterUserContext();
+            if (role !== 'client') return SITE_DATA;
+            if (!companyId) return [];
+            const cleanId = companyId.toLowerCase();
+            const cleanName = companyName.toLowerCase().replace(/[^a-z0-9]/g, '');
+            return SITE_DATA.filter(site => {
+                if (site.company_id && String(site.company_id).toLowerCase() === cleanId) return true;
+                if (site.id && String(site.id).toLowerCase() === cleanId) return true;
+                if (cleanName) {
+                    const siteBrandClean = String(site.brand || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+                    if (siteBrandClean && (siteBrandClean === cleanName || cleanName.includes(siteBrandClean) || siteBrandClean.includes(cleanName))) {
+                        return true;
+                    }
+                }
+                return false;
+            });
+        }
 
         // Map sites to Water Telemetry metrics matching SITE_DATA status
         function getWaterMetricsForSite(site) {
@@ -235,15 +302,8 @@
         }
 
         function updateWaterStatusCounts() {
-            if (typeof SITE_DATA === 'undefined') return;
-            let total = SITE_DATA.length, compliant = 0, monitor = 0, actionDue = 0, highRisk = 0, offline = 0;
-            SITE_DATA.forEach(site => {
-                const cat = getWaterCategory(site);
-                if (cat === 'compliant') compliant++;
-                else if (cat === 'monitor') monitor++;
-                else if (cat === 'action-due') actionDue++;
-                else if (cat === 'high-risk') highRisk++;
-            });
+            const { role, companyId } = getWaterUserContext();
+            const allowedSites = getIsolatedWaterSites();
 
             const elemTotal = document.getElementById('statTotalSites');
             const elemCompliant = document.getElementById('statCompliant');
@@ -253,14 +313,34 @@
             const elemOffline = document.getElementById('statOffline');
             const elemPct = document.getElementById('statCompliancePct');
 
+            if (role === 'client' && (!companyId || allowedSites.length === 0)) {
+                if (elemTotal) elemTotal.textContent = '0';
+                if (elemCompliant) elemCompliant.textContent = '0';
+                if (elemMonitor) elemMonitor.textContent = '0';
+                if (elemActionDue) elemActionDue.textContent = '0';
+                if (elemHighRisk) elemHighRisk.textContent = '0';
+                if (elemOffline) elemOffline.textContent = '0';
+                if (elemPct) elemPct.textContent = '--';
+                return;
+            }
+
+            let total = allowedSites.length, compliant = 0, monitor = 0, actionDue = 0, highRisk = 0, offline = 0;
+            allowedSites.forEach(site => {
+                const cat = getWaterCategory(site);
+                if (cat === 'compliant') compliant++;
+                else if (cat === 'monitor') monitor++;
+                else if (cat === 'action-due') actionDue++;
+                else if (cat === 'high-risk') highRisk++;
+            });
+
             if (elemTotal) elemTotal.textContent = total;
             if (elemCompliant) elemCompliant.textContent = compliant;
             if (elemMonitor) elemMonitor.textContent = monitor;
             if (elemActionDue) elemActionDue.textContent = actionDue;
             if (elemHighRisk) elemHighRisk.textContent = highRisk;
             if (elemOffline) elemOffline.textContent = offline;
-            if (elemPct && total > 0) {
-                elemPct.textContent = `${(((compliant + monitor) / total) * 100).toFixed(1)}%`;
+            if (elemPct) {
+                elemPct.textContent = total > 0 ? `${(((compliant + monitor) / total) * 100).toFixed(1)}%` : '--';
             }
         }
 
@@ -296,9 +376,41 @@
 
             gridContainer.innerHTML = '';
 
-            const clientFilter = document.getElementById('waterClientFilter') ? document.getElementById('waterClientFilter').value : 'all';
+            const { role, companyId, companyName } = getWaterUserContext();
+            const clientFilterEl = document.getElementById('waterClientFilter');
+            const waterToolbarEl = document.querySelector('.water-toolbar');
 
-            const filteredSites = SITE_DATA.filter(site => {
+            // Enforce Client Facility Isolation
+            if (role === 'client') {
+                if (clientFilterEl) clientFilterEl.style.display = 'none';
+                if (!companyId) {
+                    if (waterToolbarEl) waterToolbarEl.style.display = 'none';
+                    gridContainer.innerHTML = `
+                        <div class="unassigned-facility-state" style="text-align: center; padding: 4rem 1.5rem; color: #cbd5e1; background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(255, 90, 0, 0.35); border-radius: 14px; max-width: 720px; margin: 1.5rem auto;">
+                            <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="#f97316" stroke-width="1.75" style="margin-bottom: 1rem;"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                            <h3 style="color: #ffffff; font-size: 1.25rem; margin: 0 0 0.5rem 0;">No facility assigned to your account yet.</h3>
+                            <p style="font-size: 0.95rem; color: #94a3b8; margin: 0;">Contact your SIIM administrator.</p>
+                        </div>
+                    `;
+                    return;
+                }
+            }
+
+            const allowedSites = getIsolatedWaterSites();
+            if (role === 'client' && allowedSites.length === 0) {
+                gridContainer.innerHTML = `
+                    <div class="unassigned-facility-state" style="text-align: center; padding: 4rem 1.5rem; color: #cbd5e1; background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(6, 182, 212, 0.35); border-radius: 14px; max-width: 720px; margin: 1.5rem auto;">
+                        <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="#06b6d4" stroke-width="1.75" style="margin-bottom: 1rem;"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                        <h3 style="color: #ffffff; font-size: 1.25rem; margin: 0 0 0.5rem 0;">No facility assigned to your account yet.</h3>
+                        <p style="font-size: 0.95rem; color: #94a3b8; margin: 0;">No water telemetry facilities are currently linked to ${companyName || 'your company'}. Contact your SIIM administrator.</p>
+                    </div>
+                `;
+                return;
+            }
+
+            const clientFilter = (role !== 'client' && clientFilterEl) ? clientFilterEl.value : 'all';
+
+            const filteredSites = allowedSites.filter(site => {
                 // 1. Status Filter
                 let statusMatches = true;
                 if (currentStatusFilter && currentStatusFilter !== 'all') {
@@ -438,6 +550,9 @@
                 gridContainer.appendChild(brandSection);
             }
         }
+
+        window.updateWaterStatusCounts = updateWaterStatusCounts;
+        window.renderWaterGrid = renderWaterGrid;
 
         document.addEventListener('DOMContentLoaded', () => {
             updateWaterStatusCounts();

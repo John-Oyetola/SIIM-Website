@@ -1,5 +1,37 @@
 // custom-site.js — Grease & Extraction Telemetry Diagnostics Ingestion & UI Engine
 document.addEventListener('DOMContentLoaded', () => {
+    const rawRole = localStorage.getItem('siim_user_role') || localStorage.getItem('heyServiceRole') || '';
+    const activeRole = typeof window.normalizeUserRole === 'function' ? window.normalizeUserRole(rawRole) : String(rawRole).toLowerCase().trim();
+    const clientCompanyId = (localStorage.getItem('siim_company_id') || '').trim();
+
+    // Enforce Client Facility Isolation on single-site view
+    if (activeRole === 'client') {
+        const isolatedSites = (typeof window.getClientIsolatedSites === 'function' && typeof SITE_DATA !== 'undefined')
+            ? window.getClientIsolatedSites(SITE_DATA)
+            : [];
+        const urlParamsCheck = new URLSearchParams(window.location.search);
+        const requestedId = urlParamsCheck.get('id');
+        const requestedAllowed = requestedId ? isolatedSites.some(s => s.id === requestedId || s.slug === requestedId) : (isolatedSites.length > 0);
+
+        if (!clientCompanyId || isolatedSites.length === 0 || (requestedId && !requestedAllowed)) {
+            const mainEl = document.querySelector('main.container') || document.querySelector('main');
+            if (mainEl) {
+                mainEl.innerHTML = `
+                    <div class="dashboard-toolbar" style="margin-bottom: 1.5rem; display: flex; align-items: center; justify-content: space-between;">
+                        <a href="systems.html" class="back-link" style="display: inline-flex; align-items: center; gap: 0.4rem; color: #f97316; text-decoration: none; font-weight: 600; font-size: 0.9rem;">
+                            &larr; Back to Systems Gateway
+                        </a>
+                    </div>
+                    <div class="unassigned-facility-state" style="text-align: center; padding: 4rem 1.5rem; color: #cbd5e1; background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(255, 90, 0, 0.35); border-radius: 14px; max-width: 720px; margin: 2rem auto;">
+                        <h3 style="color: #ffffff; font-size: 1.25rem; margin: 0 0 0.5rem 0;">No facility assigned to your account yet.</h3>
+                        <p style="font-size: 0.95rem; color: #94a3b8; margin: 0;">Contact your SIIM administrator.</p>
+                    </div>
+                `;
+            }
+            return;
+        }
+    }
+
     const urlParams = new URLSearchParams(window.location.search);
     const siteId = urlParams.get('id');
 

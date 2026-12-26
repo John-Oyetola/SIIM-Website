@@ -36,7 +36,7 @@
                     </li>
                     <li><a href="support.html" class="nav-link">Support</a></li>
                     <li class="drawer-cta-item">
-                        <button type="button" class="drawer-cta drawer-cta-logout" id="drawerLogoutBtn" onclick="if (window.logout) window.logout(event);">Logout</button>
+                        <button type="button" class="drawer-cta drawer-cta-logout" id="drawerLogoutBtn" onclick="if (window.logout) window.logout(event);">Log Out</button>
                     </li>
                 </ul>
             </nav>
@@ -52,7 +52,7 @@
                         </svg>
                     </div>
                 </button>
-                <button id="logoutBtn" type="button" class="btn-logout" style="padding: 0.5rem 1.1rem; font-size: 14px; font-weight: 600; border-radius: 8px;">Logout</button>
+                <button id="logoutBtn" type="button" class="btn-logout" style="padding: 0.5rem 1.1rem; font-size: 14px; font-weight: 600; border-radius: 8px;">Log Out</button>
             </div>
         </div>
     </header>
@@ -147,8 +147,8 @@
     <!-- Supabase CDN + Auth Scripts -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="js/supabase-config.js"></script>
-    <script src="js/auth.js"></script>
-    <script src="js/main.js?v=23"></script>
+    <script src="js/auth.js?v=25"></script>
+    <script src="js/main.js?v=25"></script>
     <script>
         // Enforce Strict Protected Portal Security Gate
         (function enforceSystemsGate() {
@@ -166,7 +166,8 @@
                 return;
             }
 
-            const role = session ? session.role : (localStorage.getItem('siim_user_role') || localStorage.getItem('heyServiceRole'));
+            const rawRole = session ? session.role : (localStorage.getItem('siim_user_role') || localStorage.getItem('heyServiceRole'));
+            const role = typeof window.normalizeUserRole === 'function' ? window.normalizeUserRole(rawRole) : String(rawRole || '').toLowerCase().trim();
             const approvalsLink = document.getElementById('navPendingApprovalsBtn');
             if (approvalsLink && role !== 'admin') {
                 const parentLi = approvalsLink.closest('li');
