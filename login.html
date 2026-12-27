@@ -44,10 +44,12 @@
             <nav class="main-header-nav">
                 <ul id="dynamicNavLinks" class="nav-links">
                     <li><a href="index.html" class="nav-link">Home</a></li>
+                    <li><a href="monitoring.html" class="nav-link">Monitoring</a></li>
+                    <li><a href="intelligence.html" class="nav-link">Intelligence</a></li>
+                    <li><a href="network.html" class="nav-link">Network</a></li>
                     <li><a href="support.html" class="nav-link">Support</a></li>
-                    <li><a href="signup.html" class="btn btn-primary nav-cta-btn" id="navCtaBtn" style="padding: 0.45rem 1rem; font-size: 14px; font-weight: 600; text-decoration: none; border-radius: 8px;">Create Account</a></li>
                     <li class="drawer-cta-item">
-                        <a href="signup.html" class="drawer-cta drawer-cta-signin">Create Account</a>
+                        <a href="login.html" class="drawer-cta drawer-cta-signin">Sign In</a>
                     </li>
                 </ul>
             </nav>
@@ -63,6 +65,7 @@
                         </svg>
                     </div>
                 </button>
+                <a href="login.html" class="btn btn-outline nav-cta-btn" id="navCtaBtn" style="padding: 0.5rem 1.1rem; font-size: 14px; font-weight: 600; text-decoration: none; border-radius: 8px;">Sign In</a>
             </div>
         </div>
     </header>
@@ -215,8 +218,8 @@
     <!-- Supabase CDN + Auth Scripts -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="js/supabase-config.js"></script>
-    <script src="js/auth.js?v=26"></script>
-    <script src="js/main.js?v=26"></script>
+    <script src="js/auth.js?v=28"></script>
+    <script src="js/main.js?v=28"></script>
     <script>
         // Security Gate: Explicitly clear active transient tokens on login.html
         (function enforceExplicitLogin() {

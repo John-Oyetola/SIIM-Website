@@ -265,11 +265,7 @@ window.protectRoute = function() {
         'custom-site.html',
         'facility-water.html',
         'water-dashboard.html',
-        'engineer-portal.html',
-        'east-data-center.html',
-        'north-facility.html',
-        'south-operations.html',
-        'west-generator.html'
+        'engineer-portal.html'
     ];
 
     if (protectedPages.includes(page)) {
@@ -383,57 +379,27 @@ window.renderDynamicNavbar = function() {
         </button>
     `;
 
-    const isAuthPage = currentPage === 'login.html' || 
-                       currentPage === 'signup.html' || 
-                       currentPage === 'pending-approval.html' ||
-                       currentPage.includes('login') ||
-                       currentPage.includes('signup') ||
-                       currentPage.includes('pending-approval');
+    const isPublicPage = currentPage === 'index.html' ||
+                         currentPage === 'login.html' ||
+                         currentPage === 'signup.html' ||
+                         currentPage === 'pending-approval.html' ||
+                         currentPage === 'monitoring.html' ||
+                         currentPage === 'intelligence.html' ||
+                         currentPage === 'network.html' ||
+                         currentPage.includes('login') ||
+                         currentPage.includes('signup') ||
+                         currentPage.includes('pending-approval');
 
-    const isPublicMarketingPage = currentPage === 'index.html' ||
-                                  currentPage === 'monitoring.html' ||
-                                  currentPage === 'intelligence.html' ||
-                                  currentPage === 'network.html';
+    const isLoggedIn = !!(session && (role === 'admin' || role === 'engineer' || role === 'client'));
 
-    if (isAuthPage) {
+    if (isPublicPage || !isLoggedIn) {
+        // PUBLIC PAGES (index.html, login.html, signup.html, marketing pages, or support.html while logged out)
+        // 3-Zone Locked Layout: Left Logo | Center Public Links | Right Night Mode FIRST + Sign In / Log Out at far right
         if (logoLink) {
             logoLink.setAttribute('href', 'index.html');
         }
 
-        let authCtaLi = '';
-        let drawerCta = '';
-
-        if (currentPage.includes('login')) {
-            authCtaLi = `<li><a href="signup.html" class="btn btn-primary nav-cta-btn" id="navCtaBtn" style="padding: 0.45rem 1rem; font-size: 14px; font-weight: 600; text-decoration: none; border-radius: 8px;">Create Account</a></li>`;
-            drawerCta = `<a href="signup.html" class="drawer-cta drawer-cta-signin">Create Account</a>`;
-        } else {
-            // signup.html, pending-approval.html
-            authCtaLi = `<li><a href="login.html" class="btn btn-outline nav-cta-btn" id="navCtaBtn" style="padding: 0.45rem 1rem; font-size: 14px; font-weight: 600; text-decoration: none; border-radius: 8px;">Sign In</a></li>`;
-            drawerCta = `<a href="login.html" class="drawer-cta drawer-cta-signin">Sign In</a>`;
-        }
-
-        if (navLinksContainer) {
-            navLinksContainer.innerHTML = `
-                <li><a href="index.html" class="nav-link">Home</a></li>
-                <li><a href="support.html" class="nav-link">Support</a></li>
-                ${authCtaLi}
-                <li class="drawer-cta-item">
-                    ${drawerCta}
-                </li>
-            `;
-        }
-
-        if (rightContainer) {
-            rightContainer.innerHTML = themeSwitchHtml;
-        }
-
-    } else if (isPublicMarketingPage) {
-        // Keep the normal public navbar on index.html and public marketing pages
-        if (logoLink) {
-            logoLink.setAttribute('href', 'index.html');
-        }
-
-        const isLoggedIn = !!(session && (role === 'admin' || role === 'engineer' || role === 'client'));
+        const showLogoutOnPublic = isLoggedIn && !currentPage.includes('login') && !currentPage.includes('signup') && !currentPage.includes('pending-approval');
 
         if (navLinksContainer) {
             navLinksContainer.innerHTML = `
@@ -443,8 +409,8 @@ window.renderDynamicNavbar = function() {
                 <li><a href="network.html" class="nav-link ${currentPage === 'network.html' ? 'active' : ''}">Network</a></li>
                 <li><a href="support.html" class="nav-link ${currentPage === 'support.html' ? 'active' : ''}">Support</a></li>
                 <li class="drawer-cta-item">
-                    ${isLoggedIn
-                        ? `<button type="button" class="drawer-cta drawer-cta-logout" id="drawerLogoutBtnPublic">Log Out</button>`
+                    ${showLogoutOnPublic
+                        ? `<button type="button" class="drawer-cta drawer-cta-logout" id="drawerLogoutBtn">Log Out</button>`
                         : `<a href="login.html" class="drawer-cta drawer-cta-signin">Sign In</a>`
                     }
                 </li>
@@ -455,7 +421,7 @@ window.renderDynamicNavbar = function() {
             rightContainer.innerHTML = `
                 <div class="nav-right-controls-group" style="display: flex; align-items: center; gap: 1rem;">
                     ${themeSwitchHtml}
-                    ${isLoggedIn
+                    ${showLogoutOnPublic
                         ? `<button id="logoutBtn" type="button" class="btn-logout" style="padding: 0.5rem 1.1rem; font-size: 14px; font-weight: 600; border-radius: 8px;">Log Out</button>`
                         : `<a href="login.html" class="btn btn-outline nav-cta-btn" id="navCtaBtn" style="padding: 0.5rem 1.1rem; font-size: 14px; font-weight: 600; text-decoration: none; border-radius: 8px;">Sign In</a>`
                     }
@@ -463,15 +429,17 @@ window.renderDynamicNavbar = function() {
             `;
         }
 
-        if (isLoggedIn) {
+        if (showLogoutOnPublic) {
             const logoutBtn = document.getElementById('logoutBtn');
             if (logoutBtn) logoutBtn.onclick = function(e) { if (window.logout) window.logout(e); };
-            const drawerLogout = document.getElementById('drawerLogoutBtnPublic');
-            if (drawerLogout) drawerLogout.onclick = function(e) { if (window.logout) window.logout(e); };
+            const drawerLogoutBtn = document.getElementById('drawerLogoutBtn');
+            if (drawerLogoutBtn) drawerLogoutBtn.onclick = function(e) { if (window.logout) window.logout(e); };
         }
 
-    } else if (session && (role === 'admin' || role === 'engineer' || role === 'client')) {
-        // Authenticated Portal & Dashboard Navigation (NO "Home" link — Systems, role items, Support, Log Out)
+    } else {
+        // PORTAL & DASHBOARD PAGES (systems.html, dashboard.html, water-dashboard.html, custom-site.html, facility-water.html, engineer-portal.html, and support.html when logged in)
+        // Remove Home, Monitoring, Intelligence, and Network completely
+        // 3-Zone Locked Layout: Left Logo | Center Role-Scoped Links | Right Night Mode FIRST + Log Out at far right
         if (role === 'admin' && typeof window.ensureAdminModalsExist === 'function') {
             window.ensureAdminModalsExist();
         }
@@ -480,27 +448,25 @@ window.renderDynamicNavbar = function() {
             logoLink.setAttribute('href', 'systems.html');
         }
 
-        let roleSpecificNavHtml = '';
-        if (role === 'admin') {
-            roleSpecificNavHtml = `
-                <li>
-                    <a href="#" id="navPendingApprovalsBtn" class="nav-link pending-approvals-link">
-                        Pending Approvals
-                        <span id="pendingApprovalsBadge" class="nav-badge" style="display:none;">0</span>
-                    </a>
-                </li>
+        let centerLinksHtml = '';
+        if (role === 'engineer' || role === 'admin') {
+            centerLinksHtml = `
+                <li><a href="systems.html" class="nav-link ${currentPage === 'systems.html' ? 'active' : ''}">Systems</a></li>
+                <li><a href="#" id="navAddNewSiteBtn" class="nav-link">Add New Site</a></li>
+                <li><a href="#" id="navMacroAnalytics" class="nav-link trigger-macro-analytics">Macro Analytics</a></li>
+                <li><a href="support.html" class="nav-link ${currentPage === 'support.html' ? 'active' : ''}">Support</a></li>
             `;
-        } else if (role === 'engineer') {
-            roleSpecificNavHtml = `
-                <li><a href="engineer-portal.html" class="nav-link ${currentPage === 'engineer-portal.html' ? 'active' : ''}" id="navEngineerPortal">Engineer Portal</a></li>
+        } else {
+            // role === 'client'
+            centerLinksHtml = `
+                <li><a href="systems.html" class="nav-link ${currentPage === 'systems.html' ? 'active' : ''}">Systems</a></li>
+                <li><a href="support.html" class="nav-link ${currentPage === 'support.html' ? 'active' : ''}">Support</a></li>
             `;
         }
 
         if (navLinksContainer) {
             navLinksContainer.innerHTML = `
-                <li><a href="systems.html" class="nav-link ${currentPage === 'systems.html' ? 'active' : ''}">Systems</a></li>
-                ${roleSpecificNavHtml}
-                <li><a href="support.html" class="nav-link ${currentPage === 'support.html' ? 'active' : ''}">Support</a></li>
+                ${centerLinksHtml}
                 <li class="drawer-cta-item">
                     <button type="button" class="drawer-cta drawer-cta-logout" id="drawerLogoutBtn">Log Out</button>
                 </li>
@@ -530,44 +496,16 @@ window.renderDynamicNavbar = function() {
             };
         }
 
-        const approvalsBtn = document.getElementById('navPendingApprovalsBtn');
-        if (approvalsBtn) {
-            approvalsBtn.onclick = function(e) {
+        const addNewSiteBtn = document.getElementById('navAddNewSiteBtn');
+        if (addNewSiteBtn) {
+            addNewSiteBtn.onclick = function(e) {
                 e.preventDefault();
-                if (window.openPendingApprovalsModal) window.openPendingApprovalsModal();
+                if (typeof window.openAddSiteModal === 'function' && document.getElementById('addSiteModal')) {
+                    window.openAddSiteModal();
+                } else if (typeof window.showToast === 'function') {
+                    window.showToast('Add New Site module coming in the next build.');
+                }
             };
-        }
-
-        if (role === 'admin' && typeof window.updatePendingApprovalsCount === 'function') {
-            window.updatePendingApprovalsCount();
-        }
-
-    } else {
-        // GUEST / NOT LOGGED IN - Public Pages (e.g., support.html while logged out)
-        if (logoLink) {
-            logoLink.setAttribute('href', 'index.html');
-        }
-
-        if (navLinksContainer) {
-            navLinksContainer.innerHTML = `
-                <li><a href="index.html" class="nav-link ${currentPage === 'index.html' ? 'active' : ''}">Home</a></li>
-                <li><a href="monitoring.html" class="nav-link ${currentPage === 'monitoring.html' ? 'active' : ''}">Monitoring</a></li>
-                <li><a href="intelligence.html" class="nav-link ${currentPage === 'intelligence.html' ? 'active' : ''}">Intelligence</a></li>
-                <li><a href="network.html" class="nav-link ${currentPage === 'network.html' ? 'active' : ''}">Network</a></li>
-                <li><a href="support.html" class="nav-link ${currentPage === 'support.html' ? 'active' : ''}">Support</a></li>
-                <li class="drawer-cta-item">
-                    <a href="login.html" class="drawer-cta drawer-cta-signin">Sign In</a>
-                </li>
-            `;
-        }
-
-        if (rightContainer) {
-            rightContainer.innerHTML = `
-                <div class="nav-right-controls-group" style="display: flex; align-items: center; gap: 1rem;">
-                    ${themeSwitchHtml}
-                    <a href="login.html" class="btn btn-outline nav-cta-btn" style="padding: 0.5rem 1.1rem; font-size: 14px; font-weight: 600; text-decoration: none; border-radius: 8px;">Sign In</a>
-                </div>
-            `;
         }
     }
 

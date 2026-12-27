@@ -23,11 +23,7 @@ window.protectRoute = function() {
         'custom-site.html',
         'facility-water.html',
         'water-dashboard.html',
-        'engineer-portal.html',
-        'east-data-center.html',
-        'north-facility.html',
-        'south-operations.html',
-        'west-generator.html'
+        'engineer-portal.html'
     ];
 
     if (protectedPages.includes(page)) {
@@ -377,7 +373,7 @@ window.validateUkPostcode = async function(rawPostcode, selectedRegion = '') {
 
 // 3. Supabase Email Registration (Step 1: Create Account)
 window.signUpWithEmail = async function(email, password, fullName = '', company = '', phone = '', locationData = {}) {
-    const assignedRole = 'client';
+    const assignedRole = 'pending';
     const accountStatus = 'pending';
 
     const sanitizedPhone = (phone || '').trim();
