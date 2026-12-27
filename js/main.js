@@ -338,15 +338,30 @@ window.checkAuth = window.protectRoute;
     }
 })();
 
+// Show/Hide "← Back to Systems Portal" bar on support.html for ALL logged-in roles
+window.updateSupportBackButton = function() {
+    const bar = document.getElementById('supportBackToPortalBar');
+    if (!bar) return;
+    const session = typeof window.getSIIMSession === 'function' ? window.getSIIMSession() : null;
+    const role = session ? normalizeUserRole(session.role) : '';
+    if (session && (role === 'admin' || role === 'engineer' || role === 'client')) {
+        bar.style.display = 'flex';
+    } else {
+        bar.style.display = 'none';
+    }
+};
+
 // Dynamic Role-Aware Navbar Generator
 window.renderDynamicNavbar = function() {
     const currentPath = window.location.pathname.toLowerCase().replace(/\\/g, '/');
     const segments = currentPath.split('/').filter(Boolean);
-    const currentPage = segments.pop() || 'index.html';
+    let currentPage = segments.pop() || 'index.html';
+    if (!currentPage.includes('.html')) {
+        currentPage = 'index.html';
+    }
 
     const session = window.getSIIMSession();
-    const role = session ? session.role : null;
-    const fullName = session ? session.fullName : (localStorage.getItem('heyServiceFullName') || 'John Oyetola Admin');
+    const role = session ? normalizeUserRole(session.role) : null;
 
     // Locate header containers across all templates
     const logoLink = document.getElementById('headerLogoLink') || document.querySelector('.nav-brand .logo') || document.querySelector('.logo');
@@ -374,6 +389,11 @@ window.renderDynamicNavbar = function() {
                        currentPage.includes('login') ||
                        currentPage.includes('signup') ||
                        currentPage.includes('pending-approval');
+
+    const isPublicMarketingPage = currentPage === 'index.html' ||
+                                  currentPage === 'monitoring.html' ||
+                                  currentPage === 'intelligence.html' ||
+                                  currentPage === 'network.html';
 
     if (isAuthPage) {
         if (logoLink) {
@@ -407,9 +427,52 @@ window.renderDynamicNavbar = function() {
             rightContainer.innerHTML = themeSwitchHtml;
         }
 
-    } else if (currentPage === 'systems.html') {
-        // Standardized Header Layout on systems.html
-        if (typeof window.ensureAdminModalsExist === 'function') {
+    } else if (isPublicMarketingPage) {
+        // Keep the normal public navbar on index.html and public marketing pages
+        if (logoLink) {
+            logoLink.setAttribute('href', 'index.html');
+        }
+
+        const isLoggedIn = !!(session && (role === 'admin' || role === 'engineer' || role === 'client'));
+
+        if (navLinksContainer) {
+            navLinksContainer.innerHTML = `
+                <li><a href="index.html" class="nav-link ${currentPage === 'index.html' ? 'active' : ''}">Home</a></li>
+                <li><a href="monitoring.html" class="nav-link ${currentPage === 'monitoring.html' ? 'active' : ''}">Monitoring</a></li>
+                <li><a href="intelligence.html" class="nav-link ${currentPage === 'intelligence.html' ? 'active' : ''}">Intelligence</a></li>
+                <li><a href="network.html" class="nav-link ${currentPage === 'network.html' ? 'active' : ''}">Network</a></li>
+                <li><a href="support.html" class="nav-link ${currentPage === 'support.html' ? 'active' : ''}">Support</a></li>
+                <li class="drawer-cta-item">
+                    ${isLoggedIn
+                        ? `<button type="button" class="drawer-cta drawer-cta-logout" id="drawerLogoutBtnPublic">Log Out</button>`
+                        : `<a href="login.html" class="drawer-cta drawer-cta-signin">Sign In</a>`
+                    }
+                </li>
+            `;
+        }
+
+        if (rightContainer) {
+            rightContainer.innerHTML = `
+                <div class="nav-right-controls-group" style="display: flex; align-items: center; gap: 1rem;">
+                    ${themeSwitchHtml}
+                    ${isLoggedIn
+                        ? `<button id="logoutBtn" type="button" class="btn-logout" style="padding: 0.5rem 1.1rem; font-size: 14px; font-weight: 600; border-radius: 8px;">Log Out</button>`
+                        : `<a href="login.html" class="btn btn-outline nav-cta-btn" id="navCtaBtn" style="padding: 0.5rem 1.1rem; font-size: 14px; font-weight: 600; text-decoration: none; border-radius: 8px;">Sign In</a>`
+                    }
+                </div>
+            `;
+        }
+
+        if (isLoggedIn) {
+            const logoutBtn = document.getElementById('logoutBtn');
+            if (logoutBtn) logoutBtn.onclick = function(e) { if (window.logout) window.logout(e); };
+            const drawerLogout = document.getElementById('drawerLogoutBtnPublic');
+            if (drawerLogout) drawerLogout.onclick = function(e) { if (window.logout) window.logout(e); };
+        }
+
+    } else if (session && (role === 'admin' || role === 'engineer' || role === 'client')) {
+        // Authenticated Portal & Dashboard Navigation (NO "Home" link — Systems, role items, Support, Log Out)
+        if (role === 'admin' && typeof window.ensureAdminModalsExist === 'function') {
             window.ensureAdminModalsExist();
         }
 
@@ -417,9 +480,9 @@ window.renderDynamicNavbar = function() {
             logoLink.setAttribute('href', 'systems.html');
         }
 
-        let pendingApprovalsHtml = '';
+        let roleSpecificNavHtml = '';
         if (role === 'admin') {
-            pendingApprovalsHtml = `
+            roleSpecificNavHtml = `
                 <li>
                     <a href="#" id="navPendingApprovalsBtn" class="nav-link pending-approvals-link">
                         Pending Approvals
@@ -427,13 +490,17 @@ window.renderDynamicNavbar = function() {
                     </a>
                 </li>
             `;
+        } else if (role === 'engineer') {
+            roleSpecificNavHtml = `
+                <li><a href="engineer-portal.html" class="nav-link ${currentPage === 'engineer-portal.html' ? 'active' : ''}" id="navEngineerPortal">Engineer Portal</a></li>
+            `;
         }
 
         if (navLinksContainer) {
             navLinksContainer.innerHTML = `
-                <li><a href="index.html" class="nav-link" id="navHomeLink">Home</a></li>
-                ${pendingApprovalsHtml}
-                <li><a href="support.html" class="nav-link">Support</a></li>
+                <li><a href="systems.html" class="nav-link ${currentPage === 'systems.html' ? 'active' : ''}">Systems</a></li>
+                ${roleSpecificNavHtml}
+                <li><a href="support.html" class="nav-link ${currentPage === 'support.html' ? 'active' : ''}">Support</a></li>
                 <li class="drawer-cta-item">
                     <button type="button" class="drawer-cta drawer-cta-logout" id="drawerLogoutBtn">Log Out</button>
                 </li>
@@ -449,7 +516,6 @@ window.renderDynamicNavbar = function() {
             `;
         }
 
-        // Direct event bindings on systems.html header
         const logoutBtn = document.getElementById('logoutBtn');
         if (logoutBtn) {
             logoutBtn.onclick = function(e) {
@@ -472,166 +538,12 @@ window.renderDynamicNavbar = function() {
             };
         }
 
-        const homeLink = document.getElementById('navHomeLink');
-        if (homeLink) {
-            homeLink.onclick = function(e) {
-                e.preventDefault();
-                sessionStorage.setItem('siim_logged_out', 'true');
-                const savedReg = localStorage.getItem('siim_registered_users');
-                localStorage.clear();
-                sessionStorage.clear();
-                sessionStorage.setItem('siim_logged_out', 'true');
-                if (savedReg) localStorage.setItem('siim_registered_users', savedReg);
-                if (window.supabaseClient && window.supabaseClient.auth) {
-                    window.supabaseClient.auth.signOut().catch(() => {});
-                }
-                window.location.href = 'index.html';
-            };
-        }
-
         if (role === 'admin' && typeof window.updatePendingApprovalsCount === 'function') {
             window.updatePendingApprovalsCount();
         }
 
-    } else if (role === 'admin') {
-        // Authenticated Admin Navigation (all dashboards & portal pages)
-        if (typeof window.ensureAdminModalsExist === 'function') {
-            window.ensureAdminModalsExist();
-        }
-
-        if (logoLink) {
-            logoLink.setAttribute('href', 'systems.html');
-        }
-
-        if (navLinksContainer) {
-            navLinksContainer.innerHTML = `
-                <li><a href="index.html" class="nav-link ${currentPage === 'index.html' ? 'active' : ''}">Home</a></li>
-                <li>
-                    <a href="#" id="navPendingApprovalsBtn" class="nav-link pending-approvals-link">
-                        Pending Approvals
-                        <span id="pendingApprovalsBadge" class="nav-badge" style="display:none;">0</span>
-                    </a>
-                </li>
-                <li><a href="support.html" class="nav-link ${currentPage === 'support.html' ? 'active' : ''}">Support</a></li>
-                <li class="drawer-cta-item">
-                    <button type="button" class="drawer-cta drawer-cta-logout" id="drawerLogoutBtnAdmin">Log Out</button>
-                </li>
-            `;
-        }
-
-        if (rightContainer) {
-            rightContainer.innerHTML = `
-                <div class="nav-right-controls-group" style="display: flex; align-items: center; gap: 1rem;">
-                    ${themeSwitchHtml}
-                    <button id="logoutBtn" type="button" class="btn-logout" style="padding: 0.5rem 1.1rem; font-size: 14px; font-weight: 600; border-radius: 8px;">Log Out</button>
-                </div>
-            `;
-        }
-
-        const logoutBtn = document.getElementById('logoutBtn');
-        if (logoutBtn) {
-            logoutBtn.onclick = function(e) {
-                if (window.logout) window.logout(e);
-            };
-        }
-
-        const drawerLogoutBtnAdmin = document.getElementById('drawerLogoutBtnAdmin');
-        if (drawerLogoutBtnAdmin) {
-            drawerLogoutBtnAdmin.onclick = function(e) {
-                if (window.logout) window.logout(e);
-            };
-        }
-
-        const approvalsBtn = document.getElementById('navPendingApprovalsBtn');
-        if (approvalsBtn) {
-            approvalsBtn.onclick = function(e) {
-                e.preventDefault();
-                if (window.openPendingApprovalsModal) window.openPendingApprovalsModal();
-            };
-        }
-
-        if (typeof window.updatePendingApprovalsCount === 'function') {
-            window.updatePendingApprovalsCount();
-        }
-
-    } else if (role === 'engineer') {
-        if (logoLink) logoLink.setAttribute('href', 'systems.html');
-        if (navLinksContainer) {
-            navLinksContainer.innerHTML = `
-                <li><a href="index.html" class="nav-link ${currentPage === 'index.html' ? 'active' : ''}">Home</a></li>
-                <li><a href="systems.html" class="nav-link ${currentPage === 'systems.html' ? 'active' : ''}">Systems</a></li>
-                <li><a href="engineer-portal.html" class="nav-link ${currentPage === 'engineer-portal.html' ? 'active' : ''}" id="navEngineerPortal">Engineer Portal</a></li>
-                <li><a href="support.html" class="nav-link ${currentPage === 'support.html' ? 'active' : ''}">Support</a></li>
-                <li class="drawer-cta-item">
-                    <button type="button" class="drawer-cta drawer-cta-logout" id="drawerLogoutBtnEng">Log Out</button>
-                </li>
-            `;
-        }
-        if (rightContainer) {
-            rightContainer.innerHTML = `
-                <div class="nav-right-controls-group" style="display: flex; align-items: center; gap: 1rem;">
-                    ${themeSwitchHtml}
-                    <button id="logoutBtn" type="button" class="btn-logout" style="padding: 0.5rem 1.1rem; font-size: 14px; font-weight: 600; border-radius: 8px;">Log Out</button>
-                </div>
-            `;
-        }
-
-        const logoutBtn = document.getElementById('logoutBtn');
-        if (logoutBtn) {
-            logoutBtn.onclick = function(e) {
-                if (window.logout) window.logout(e);
-            };
-        }
-
-        const drawerLogoutBtnEng = document.getElementById('drawerLogoutBtnEng');
-        if (drawerLogoutBtnEng) {
-            drawerLogoutBtnEng.onclick = function(e) {
-                if (window.logout) window.logout(e);
-            };
-        }
-
-    } else if (session || role === 'client') {
-        // Authenticated Client Navigation (displays Log Out across all dashboards & portal views)
-        if (logoLink) {
-            logoLink.setAttribute('href', 'systems.html');
-        }
-
-        if (navLinksContainer) {
-            navLinksContainer.innerHTML = `
-                <li><a href="index.html" class="nav-link ${currentPage === 'index.html' ? 'active' : ''}">Home</a></li>
-                <li><a href="systems.html" class="nav-link ${currentPage === 'systems.html' ? 'active' : ''}">Systems</a></li>
-                <li><a href="support.html" class="nav-link ${currentPage === 'support.html' ? 'active' : ''}">Support</a></li>
-                <li class="drawer-cta-item">
-                    <button type="button" class="drawer-cta drawer-cta-logout" id="drawerLogoutBtnClient">Log Out</button>
-                </li>
-            `;
-        }
-
-        if (rightContainer) {
-            rightContainer.innerHTML = `
-                <div class="nav-right-controls-group" style="display: flex; align-items: center; gap: 1rem;">
-                    ${themeSwitchHtml}
-                    <button id="logoutBtn" type="button" class="btn-logout" style="padding: 0.5rem 1.1rem; font-size: 14px; font-weight: 600; border-radius: 8px;">Log Out</button>
-                </div>
-            `;
-        }
-
-        const logoutBtn = document.getElementById('logoutBtn');
-        if (logoutBtn) {
-            logoutBtn.onclick = function(e) {
-                if (window.logout) window.logout(e);
-            };
-        }
-
-        const drawerLogoutBtnClient = document.getElementById('drawerLogoutBtnClient');
-        if (drawerLogoutBtnClient) {
-            drawerLogoutBtnClient.onclick = function(e) {
-                if (window.logout) window.logout(e);
-            };
-        }
-
     } else {
-        // GUEST / NOT LOGGED IN - Public Pages
+        // GUEST / NOT LOGGED IN - Public Pages (e.g., support.html while logged out)
         if (logoLink) {
             logoLink.setAttribute('href', 'index.html');
         }
@@ -665,6 +577,10 @@ window.renderDynamicNavbar = function() {
 
     if (typeof window.highlightActiveNavLink === 'function') {
         window.highlightActiveNavLink();
+    }
+
+    if (typeof window.updateSupportBackButton === 'function') {
+        window.updateSupportBackButton();
     }
 };
 
@@ -1581,20 +1497,38 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 });
 
-// Logout function
-function logout(e) {
+// Logout function (Clean Logout -> index.html)
+async function logout(e) {
     if (e && e.preventDefault) e.preventDefault();
 
-    sessionStorage.setItem('siim_logged_out', 'true');
+    try {
+        if (window.supabaseClient && window.supabaseClient.auth) {
+            await window.supabaseClient.auth.signOut();
+        }
+    } catch (err) {
+        console.warn('SIIM Auth: Supabase signOut warning:', err);
+    }
+
+    try {
+        for (let i = localStorage.length - 1; i >= 0; i--) {
+            const k = localStorage.key(i);
+            if (k && (k.startsWith('siim_') || k.startsWith('heyService') || (k.startsWith('sb-') && k.endsWith('-auth-token')) || k === 'supabase.auth.token')) {
+                localStorage.removeItem(k);
+            }
+        }
+        for (let i = sessionStorage.length - 1; i >= 0; i--) {
+            const k = sessionStorage.key(i);
+            if (k && (k.startsWith('siim_') || k.startsWith('heyService') || (k.startsWith('sb-') && k.endsWith('-auth-token')) || k === 'supabase.auth.token')) {
+                sessionStorage.removeItem(k);
+            }
+        }
+    } catch (err) {}
+
     localStorage.clear();
     sessionStorage.clear();
     sessionStorage.setItem('siim_logged_out', 'true');
 
-    if (window.supabaseClient && window.supabaseClient.auth) {
-        window.supabaseClient.auth.signOut().catch(() => {});
-    }
-
-    window.location.href = 'login.html';
+    window.location.replace('index.html');
 }
 window.logout = logout;
 

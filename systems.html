@@ -27,7 +27,7 @@
             </label>
             <nav class="main-header-nav">
                 <ul id="dynamicNavLinks" class="nav-links">
-                    <li><a href="index.html" class="nav-link" id="navHomeLink">Home</a></li>
+                    <li><a href="systems.html" class="nav-link active">Systems</a></li>
                     <li>
                         <a href="#" id="navPendingApprovalsBtn" class="nav-link pending-approvals-link">
                             Pending Approvals
@@ -147,8 +147,8 @@
     <!-- Supabase CDN + Auth Scripts -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="js/supabase-config.js"></script>
-    <script src="js/auth.js?v=25"></script>
-    <script src="js/main.js?v=25"></script>
+    <script src="js/auth.js?v=26"></script>
+    <script src="js/main.js?v=26"></script>
     <script>
         // Enforce Strict Protected Portal Security Gate
         (function enforceSystemsGate() {
@@ -199,24 +199,6 @@
                     if (typeof window.logout === 'function') {
                         window.logout(e);
                     }
-                });
-            }
-
-            // Public Exit Trigger (Clicking Home from Portal)
-            const homeLink = document.getElementById('navHomeLink');
-            if (homeLink) {
-                homeLink.addEventListener('click', (e) => {
-                    e.preventDefault();
-                    sessionStorage.setItem('siim_logged_out', 'true');
-                    const savedReg = localStorage.getItem('siim_registered_users');
-                    localStorage.clear();
-                    sessionStorage.clear();
-                    sessionStorage.setItem('siim_logged_out', 'true');
-                    if (savedReg) localStorage.setItem('siim_registered_users', savedReg);
-                    if (window.supabaseClient && window.supabaseClient.auth) {
-                        window.supabaseClient.auth.signOut().catch(() => {});
-                    }
-                    window.location.href = 'index.html';
                 });
             }
 

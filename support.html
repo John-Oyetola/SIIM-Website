@@ -54,6 +54,12 @@
     <!-- Page Hero Section -->
     <section class="support-hero-section" style="padding: 6rem 0 4rem 0; background: var(--bg-main); border-bottom: 1px solid var(--border-color);">
         <div class="container" style="max-width: 960px; text-align: center;">
+            <!-- Back to Systems Portal Button (Visible for ALL Logged-In Roles: admin, engineer, client) -->
+            <div id="supportBackToPortalBar" style="display: none; justify-content: flex-start; margin-bottom: 1.75rem;">
+                <a href="systems.html" id="supportBackToPortalBtn" class="btn btn-outline" style="display: inline-flex; align-items: center; gap: 0.5rem; padding: 0.65rem 1.25rem; border-radius: 10px; border: 1px solid rgba(255, 90, 0, 0.55); background: rgba(255, 90, 0, 0.12); color: #ff7a33; font-weight: 700; font-size: 0.92rem; text-decoration: none; transition: all 0.2s ease;">
+                    &larr; Back to Systems Portal
+                </a>
+            </div>
             <span class="editorial-kicker" style="color: #FF5A00; font-size: 0.85rem; font-weight: 800; text-transform: uppercase; letter-spacing: 2px; display: inline-block; margin-bottom: 1rem;">
                 Operations &amp; Assistance
             </span>
@@ -297,7 +303,10 @@
         </div>
     </footer>
 
-    <script src="js/main.js?v=23"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="js/supabase-config.js"></script>
+    <script src="js/auth.js?v=26"></script>
+    <script src="js/main.js?v=26"></script>
 </body>
 
 </html>

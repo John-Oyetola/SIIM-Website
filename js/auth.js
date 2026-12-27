@@ -279,6 +279,7 @@ window.signUpWithEmail = async function(email, password, fullName = '', company 
     const accountStatus = 'pending';
 
     const sanitizedPhone = (phone || '').trim();
+    const sanitizedCompanyName = (company || '').trim();
     if (!sanitizedPhone) {
         throw new Error('A valid phone number is required for SMS & account security.');
     }
@@ -292,7 +293,9 @@ window.signUpWithEmail = async function(email, password, fullName = '', company 
             email: email,
             phone: sanitizedPhone,
             full_name: fullName || email.split('@')[0],
-            company: company,
+            company_name: sanitizedCompanyName,
+            company: sanitizedCompanyName,
+            company_id: null,
             role: assignedRole,
             status: accountStatus,
             is_approved: false,
@@ -309,7 +312,7 @@ window.signUpWithEmail = async function(email, password, fullName = '', company 
         console.error('Error persisting to siim_registered_users:', e);
     }
 
-    // 2. Supabase Auth signup with metadata including phone
+    // 2. Supabase Auth signup — save company_name ONLY (leave company_id null for admin assignment)
     let data = null;
     let error = null;
     try {
@@ -321,7 +324,8 @@ window.signUpWithEmail = async function(email, password, fullName = '', company 
                 data: {
                     phone: sanitizedPhone,
                     full_name: fullName,
-                    company,
+                    company_name: sanitizedCompanyName,
+                    company_id: null,
                     role: assignedRole,
                     status: accountStatus,
                     is_approved: false,
@@ -339,7 +343,7 @@ window.signUpWithEmail = async function(email, password, fullName = '', company 
         throw new Error(error.message || 'Registration failed.');
     }
 
-    // Ensure an active session is established for subsequent MFA enrollment
+    // Ensure an active session is established for subsequent profile write & MFA enrollment
     const client = getSupabase();
     if (client && (!data || !data.session)) {
         try {
@@ -352,6 +356,35 @@ window.signUpWithEmail = async function(email, password, fullName = '', company 
         }
     }
 
+    // 3. Persist entered company_name to public.profiles.company_name while keeping company_id strictly null
+    if (client && data && data.user && data.user.id) {
+        try {
+            const { error: upsertErr } = await client.from('profiles').upsert({
+                id: data.user.id,
+                email: data.user.email || email,
+                role: 'pending',
+                status: 'pending',
+                is_approved: false,
+                full_name: fullName || '',
+                company_name: sanitizedCompanyName || null,
+                company_id: null,
+                phone: sanitizedPhone,
+                updated_at: new Date().toISOString()
+            });
+            if (upsertErr) {
+                await client.from('profiles').upsert({
+                    id: data.user.id,
+                    email: data.user.email || email,
+                    role: 'pending',
+                    company_name: sanitizedCompanyName || null,
+                    company_id: null
+                });
+            }
+        } catch (e) {
+            console.warn('Profile company_name write on signup:', e);
+        }
+    }
+
     const displayName = fullName || email.split('@')[0] || 'User';
     localStorage.setItem('heyServiceUser', email);
     localStorage.setItem('heyServiceFullName', displayName);
@@ -359,7 +392,7 @@ window.signUpWithEmail = async function(email, password, fullName = '', company 
     sessionStorage.setItem('pendingUserEmail', email);
     sessionStorage.setItem('pendingUserFullName', displayName);
     sessionStorage.setItem('pendingUserRole', assignedRole);
-    sessionStorage.setItem('pendingUserCompany', company || 'SIIM Monitored Facility');
+    sessionStorage.setItem('pendingUserCompany', sanitizedCompanyName);
 
     return data;
 };
@@ -466,22 +499,33 @@ window.verifyMfaTotp = async function(factorId, code) {
         throw new Error('Invalid MFA verification code: ' + verifyRes.error.message);
     }
 
-    // Insert or update profile record in public.profiles with status: 'pending', role: 'pending'
+    // Insert or update profile record in public.profiles with status: 'pending', role: 'pending', company_name saved & company_id strictly null
     try {
         const { data: userData } = await supabaseClient.auth.getUser();
         const user = userData ? userData.user : null;
         if (user) {
-            await supabaseClient.from('profiles').upsert({
+            const enteredCompanyName = (user.user_metadata?.company_name || sessionStorage.getItem('pendingUserCompany') || user.user_metadata?.company || '').trim();
+            const { error: upsertErr } = await supabaseClient.from('profiles').upsert({
                 id: user.id,
                 email: user.email,
                 role: 'pending',
                 status: 'pending',
                 is_approved: false,
                 full_name: user.user_metadata?.full_name || '',
-                company: user.user_metadata?.company || '',
+                company_name: enteredCompanyName || null,
+                company_id: null,
                 phone: user.user_metadata?.phone || '',
                 updated_at: new Date().toISOString()
             });
+            if (upsertErr) {
+                await supabaseClient.from('profiles').upsert({
+                    id: user.id,
+                    email: user.email,
+                    role: 'pending',
+                    company_name: enteredCompanyName || null,
+                    company_id: null
+                });
+            }
         }
     } catch (e) {
         console.warn('Profile status update on MFA verification:', e);
@@ -560,24 +604,38 @@ window.updateUserPassword = async function(newPassword, mfaCode = null) {
     return data;
 };
 
-// 8. Supabase Logout Handler
-window.logout = function(e) {
+// 8. Supabase Logout Handler (Clean Logout -> index.html)
+window.logout = async function(e) {
     if (e && e.preventDefault) e.preventDefault();
 
-    sessionStorage.setItem('siim_logged_out', 'true');
-    const savedReg = localStorage.getItem('siim_registered_users');
+    try {
+        if (window.supabaseClient && window.supabaseClient.auth) {
+            await window.supabaseClient.auth.signOut();
+        }
+    } catch (err) {
+        console.warn('SIIM Auth: Supabase signOut warning:', err);
+    }
+
+    try {
+        for (let i = localStorage.length - 1; i >= 0; i--) {
+            const k = localStorage.key(i);
+            if (k && (k.startsWith('siim_') || k.startsWith('heyService') || (k.startsWith('sb-') && k.endsWith('-auth-token')) || k === 'supabase.auth.token')) {
+                localStorage.removeItem(k);
+            }
+        }
+        for (let i = sessionStorage.length - 1; i >= 0; i--) {
+            const k = sessionStorage.key(i);
+            if (k && (k.startsWith('siim_') || k.startsWith('heyService') || (k.startsWith('sb-') && k.endsWith('-auth-token')) || k === 'supabase.auth.token')) {
+                sessionStorage.removeItem(k);
+            }
+        }
+    } catch (err) {}
+
     localStorage.clear();
     sessionStorage.clear();
     sessionStorage.setItem('siim_logged_out', 'true');
-    if (savedReg) {
-        localStorage.setItem('siim_registered_users', savedReg);
-    }
 
-    if (window.supabaseClient && window.supabaseClient.auth) {
-        window.supabaseClient.auth.signOut().catch(() => {});
-    }
-
-    window.location.href = 'login.html';
+    window.location.replace('index.html');
 };
 
 // 9. Global Password Visibility Eye Toggle Delegation
