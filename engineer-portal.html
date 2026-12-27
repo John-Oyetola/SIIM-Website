@@ -161,7 +161,7 @@
     <header class="main-header site-header">
         <div class="container nav-container" style="display: flex; align-items: center; justify-content: space-between; gap: 1.5rem;">
             <div class="nav-brand">
-                <a href="systems.html" class="logo">
+                <a href="index.html" class="logo" id="headerLogoLink">
                     <div class="logo-container">
                         <img src="Images/logo_siim_final_dark.png" alt="SIIM Logo" class="header-logo-img">
                     </div>
@@ -172,9 +172,28 @@
                 <span></span><span></span><span></span>
             </label>
             <nav class="main-header-nav">
-                <ul id="dynamicNavLinks" class="nav-links"></ul>
+                <ul id="dynamicNavLinks" class="nav-links">
+                    <li><a href="systems.html" class="nav-link">Systems</a></li>
+                    <li><a href="support.html" class="nav-link">Support</a></li>
+                    <li class="drawer-cta-item">
+                        <button type="button" class="drawer-cta drawer-cta-logout" id="drawerLogoutBtn" onclick="if (window.logout) window.logout(event);">Log Out</button>
+                    </li>
+                </ul>
             </nav>
-            <div class="nav-right-controls" id="navRightControls"></div>
+            <div class="header-actions nav-right-controls" id="navRightControls" style="display: flex; align-items: center; gap: 1rem;">
+                <button id="themeToggleBtn" class="theme-toggle-switch" aria-label="Toggle theme">
+                    <span class="switch-label">Night Mode</span>
+                    <div class="switch-knob">
+                        <svg class="sun-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <circle cx="12" cy="12" r="5"></circle>
+                        </svg>
+                        <svg class="moon-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+                        </svg>
+                    </div>
+                </button>
+                <button id="logoutBtn" type="button" class="btn-logout" style="padding: 0.5rem 1.1rem; font-size: 14px; font-weight: 600; border-radius: 8px;">Log Out</button>
+            </div>
         </div>
     </header>
 
@@ -280,9 +299,9 @@
     <!-- Supabase CDN + Scripts -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="js/supabase-config.js"></script>
-    <script src="js/auth.js"></script>
+    <script src="js/auth.js?v=29"></script>
     <script src="js/site-data.js"></script>
-    <script src="js/main.js?v=24"></script>
+    <script src="js/main.js?v=29"></script>
     <script src="js/engineer-portal.js?v=24"></script>
 </body>
 

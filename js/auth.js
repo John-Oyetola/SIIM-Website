@@ -11,22 +11,32 @@ function normalizeUserRole(roleString) {
 }
 window.normalizeUserRole = normalizeUserRole;
 
+function getNormalizedPageSlug() {
+    const path = (window.location.pathname || '/').toLowerCase().replace(/\\/g, '/').replace(/\/+$/, '');
+    const segments = path.split('/').filter(Boolean);
+    const last = segments.pop() || '';
+    if (!last || last === 'index' || last === 'index.html' || last === 'fmp%20website' || last === 'fmp website') {
+        return 'index';
+    }
+    return last.replace(/\.html$/i, '');
+}
+window.getNormalizedPageSlug = getNormalizedPageSlug;
+
 // Route Guard & Session Protection: Strictly Bar role === 'pending' From Entering Protected Portal
 window.protectRoute = function() {
-    const path = window.location.pathname.toLowerCase().replace(/\\/g, '/');
-    const page = path.split('/').filter(Boolean).pop() || 'index.html';
+    const slug = getNormalizedPageSlug();
 
-    const protectedPages = [
-        'systems.html',
-        'dashboard.html',
-        'demo-dashboard.html',
-        'custom-site.html',
-        'facility-water.html',
-        'water-dashboard.html',
-        'engineer-portal.html'
+    const protectedSlugs = [
+        'systems',
+        'dashboard',
+        'demo-dashboard',
+        'custom-site',
+        'facility-water',
+        'water-dashboard',
+        'engineer-portal'
     ];
 
-    if (protectedPages.includes(page)) {
+    if (protectedSlugs.includes(slug)) {
         if (sessionStorage.getItem('siim_logged_out') === 'true') {
             window.location.replace('login.html');
             return false;
@@ -54,35 +64,45 @@ window.protectRoute = function() {
 };
 window.checkAuth = window.protectRoute;
 
-// Security Gate: Enforce credentials entry on login.html (no auto-redirects) and protect portal views
+// Security Gate: Enforce credentials entry on login, auto-logout on public pages, and protect portal views
 (function enforceLoginSecurity() {
-    const page = window.location.pathname.toLowerCase().split('/').filter(Boolean).pop() || 'index.html';
-    if (page === 'login.html') {
-        sessionStorage.setItem('siim_logged_out', 'true');
-        const savedReg = localStorage.getItem('siim_registered_users');
-        localStorage.removeItem('siim_session');
-        localStorage.removeItem('siim_user_role');
-        localStorage.removeItem('siim_company_id');
-        localStorage.removeItem('siim_company_name');
-        localStorage.removeItem('heyServiceRole');
-        localStorage.removeItem('heyServiceUser');
-        localStorage.removeItem('heyServiceFullName');
-        localStorage.removeItem('heyServiceCompany');
-        localStorage.removeItem('heyServiceSiteId');
-        localStorage.removeItem('heyServiceBrand');
-        try {
-            for (let i = localStorage.length - 1; i >= 0; i--) {
-                const k = localStorage.key(i);
-                if (k && ((k.startsWith('sb-') && k.endsWith('-auth-token')) || k === 'supabase.auth.token')) {
-                    localStorage.removeItem(k);
+    const slug = getNormalizedPageSlug();
+    const publicSlugs = ['index', 'monitoring', 'intelligence', 'network'];
+
+    if (slug === 'login' || publicSlugs.includes(slug)) {
+        const hasActiveKeys =
+            localStorage.getItem('siim_session') === 'active' ||
+            !!localStorage.getItem('siim_user_role') ||
+            !!localStorage.getItem('heyServiceRole') ||
+            (() => {
+                try {
+                    for (let i = 0; i < localStorage.length; i++) {
+                        const k = localStorage.key(i);
+                        if (k && ((k.startsWith('sb-') && k.endsWith('-auth-token')) || k === 'supabase.auth.token')) return true;
+                    }
+                } catch (e) {}
+                return false;
+            })();
+
+        if (slug === 'login' || hasActiveKeys) {
+            try {
+                for (let i = localStorage.length - 1; i >= 0; i--) {
+                    const k = localStorage.key(i);
+                    if (k && (k.startsWith('siim_') || k.startsWith('heyService') || (k.startsWith('sb-') && k.endsWith('-auth-token')) || k === 'supabase.auth.token')) {
+                        localStorage.removeItem(k);
+                    }
                 }
+                for (let i = sessionStorage.length - 1; i >= 0; i--) {
+                    const k = sessionStorage.key(i);
+                    if (k && (k.startsWith('siim_') || k.startsWith('heyService') || (k.startsWith('sb-') && k.endsWith('-auth-token')) || k === 'supabase.auth.token')) {
+                        sessionStorage.removeItem(k);
+                    }
+                }
+            } catch (e) {}
+            sessionStorage.setItem('siim_logged_out', 'true');
+            if (window.supabaseClient && window.supabaseClient.auth) {
+                window.supabaseClient.auth.signOut().catch(() => {});
             }
-        } catch (e) {}
-        if (savedReg && !localStorage.getItem('siim_registered_users')) {
-            localStorage.setItem('siim_registered_users', savedReg);
-        }
-        if (window.supabaseClient && window.supabaseClient.auth) {
-            window.supabaseClient.auth.signOut().catch(() => {});
         }
     } else {
         window.protectRoute();

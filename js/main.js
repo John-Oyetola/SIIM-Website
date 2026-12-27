@@ -253,22 +253,88 @@ window.getSIIMSession = function() {
     return null;
 };
 
+const SIIM_PORTAL_SLUGS = [
+    'systems',
+    'dashboard',
+    'water-dashboard',
+    'custom-site',
+    'facility-water',
+    'engineer-portal'
+];
+
+const SIIM_PUBLIC_SLUGS = [
+    'index',
+    'monitoring',
+    'intelligence',
+    'network'
+];
+
+const SIIM_AUTH_SLUGS = [
+    'login',
+    'signup',
+    'pending-approval'
+];
+
+function getNormalizedPageSlug() {
+    const path = (window.location.pathname || '/').toLowerCase().replace(/\\/g, '/').replace(/\/+$/, '');
+    const segments = path.split('/').filter(Boolean);
+    const last = segments.pop() || '';
+    if (!last || last === 'index' || last === 'index.html' || last === 'fmp%20website' || last === 'fmp website') {
+        return 'index';
+    }
+    return last.replace(/\.html$/i, '');
+}
+window.getNormalizedPageSlug = getNormalizedPageSlug;
+
+function clearPortalAuthStorage() {
+    try {
+        for (let i = localStorage.length - 1; i >= 0; i--) {
+            const k = localStorage.key(i);
+            if (k && (k.startsWith('siim_') || k.startsWith('heyService') || (k.startsWith('sb-') && k.endsWith('-auth-token')) || k === 'supabase.auth.token')) {
+                localStorage.removeItem(k);
+            }
+        }
+        for (let i = sessionStorage.length - 1; i >= 0; i--) {
+            const k = sessionStorage.key(i);
+            if (k && (k.startsWith('siim_') || k.startsWith('heyService') || (k.startsWith('sb-') && k.endsWith('-auth-token')) || k === 'supabase.auth.token')) {
+                sessionStorage.removeItem(k);
+            }
+        }
+    } catch (e) {}
+}
+
+function hasAnyStoredPortalAuth() {
+    if (localStorage.getItem('siim_session') === 'active' ||
+        !!localStorage.getItem('siim_user_role') ||
+        !!localStorage.getItem('heyServiceRole')) {
+        return true;
+    }
+    try {
+        for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (k && ((k.startsWith('sb-') && k.endsWith('-auth-token')) || k === 'supabase.auth.token')) {
+                return true;
+            }
+        }
+    } catch (e) {}
+    return false;
+}
+
 // Route Guard & Session Protection: Strictly Bar role === 'pending' From Entering Protected Portal
 window.protectRoute = function() {
-    const path = window.location.pathname.toLowerCase().replace(/\\/g, '/');
-    const page = path.split('/').filter(Boolean).pop() || 'index.html';
+    const slug = getNormalizedPageSlug();
 
-    const protectedPages = [
-        'systems.html',
-        'dashboard.html',
-        'demo-dashboard.html',
-        'custom-site.html',
-        'facility-water.html',
-        'water-dashboard.html',
-        'engineer-portal.html'
+    const protectedSlugs = [
+        'systems',
+        'dashboard',
+        'demo-dashboard',
+        'custom-site',
+        'facility-water',
+        'water-dashboard',
+        'engineer-portal'
     ];
 
-    if (protectedPages.includes(page)) {
+    if (protectedSlugs.includes(slug)) {
         if (sessionStorage.getItem('siim_logged_out') === 'true') {
             window.location.replace('login.html');
             return false;
@@ -296,43 +362,40 @@ window.protectRoute = function() {
 };
 window.checkAuth = window.protectRoute;
 
-// Security Gate: Enforce credentials entry on login.html and protect portal views
+// Security Gate: Enforce credentials entry on login, auto-logout on public pages, and protect portal views
 (function enforceSecurityGate() {
-    const path = window.location.pathname.toLowerCase().replace(/\\/g, '/');
-    const page = path.split('/').filter(Boolean).pop() || 'index.html';
-    
-    if (page === 'login.html') {
-        // Enforce credential entry: purge stale or transient tokens upon visiting login.html
-        sessionStorage.setItem('siim_logged_out', 'true');
-        const savedReg = localStorage.getItem('siim_registered_users');
-        localStorage.removeItem('siim_session');
-        localStorage.removeItem('siim_user_role');
-        localStorage.removeItem('siim_company_id');
-        localStorage.removeItem('siim_company_name');
-        localStorage.removeItem('heyServiceRole');
-        localStorage.removeItem('heyServiceUser');
-        localStorage.removeItem('heyServiceFullName');
-        localStorage.removeItem('heyServiceCompany');
-        localStorage.removeItem('heyServiceSiteId');
-        localStorage.removeItem('heyServiceBrand');
-        try {
-            for (let i = localStorage.length - 1; i >= 0; i--) {
-                const k = localStorage.key(i);
-                if (k && ((k.startsWith('sb-') && k.endsWith('-auth-token')) || k === 'supabase.auth.token')) {
-                    localStorage.removeItem(k);
-                }
+    const slug = getNormalizedPageSlug();
+
+    if (slug === 'login' || SIIM_PUBLIC_SLUGS.includes(slug)) {
+        if (slug === 'login' || hasAnyStoredPortalAuth()) {
+            clearPortalAuthStorage();
+            sessionStorage.setItem('siim_logged_out', 'true');
+            if (window.supabaseClient && window.supabaseClient.auth) {
+                window.supabaseClient.auth.signOut().catch(() => {});
             }
-        } catch (e) {}
-        if (savedReg && !localStorage.getItem('siim_registered_users')) {
-            localStorage.setItem('siim_registered_users', savedReg);
-        }
-        if (window.supabaseClient && window.supabaseClient.auth) {
-            window.supabaseClient.auth.signOut().catch(() => {});
         }
     } else {
         window.protectRoute();
     }
 })();
+
+// Auto-Logout when clicking the SIIM Logo on ANY portal/dashboard page (or logged-in support)
+document.addEventListener('click', function(e) {
+    const logoTarget = e.target.closest('#headerLogoLink, .nav-brand .logo, header.main-header .logo');
+    if (!logoTarget) return;
+
+    const slug = getNormalizedPageSlug();
+    const isPortal = SIIM_PORTAL_SLUGS.includes(slug);
+    const isLoggedInSupport = (slug === 'support' && !!window.getSIIMSession());
+
+    if (isPortal || isLoggedInSupport) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (typeof window.logout === 'function') {
+            window.logout(e);
+        }
+    }
+}, true);
 
 // Show/Hide "← Back to Systems Portal" bar on support.html for ALL logged-in roles
 window.updateSupportBackButton = function() {
@@ -347,17 +410,17 @@ window.updateSupportBackButton = function() {
     }
 };
 
-// Dynamic Role-Aware Navbar Generator
+// Dynamic Role-Aware Navbar Generator (Supports both clean URLs and .html paths)
 window.renderDynamicNavbar = function() {
-    const currentPath = window.location.pathname.toLowerCase().replace(/\\/g, '/');
-    const segments = currentPath.split('/').filter(Boolean);
-    let currentPage = segments.pop() || 'index.html';
-    if (!currentPage.includes('.html')) {
-        currentPage = 'index.html';
-    }
+    const slug = getNormalizedPageSlug();
 
     const session = window.getSIIMSession();
-    const role = session ? normalizeUserRole(session.role) : null;
+    const cachedRole = normalizeUserRole(
+        (session && session.role) ||
+        localStorage.getItem('siim_user_role') ||
+        localStorage.getItem('heyServiceRole') ||
+        ''
+    );
 
     // Locate header containers across all templates
     const logoLink = document.getElementById('headerLogoLink') || document.querySelector('.nav-brand .logo') || document.querySelector('.logo');
@@ -379,88 +442,35 @@ window.renderDynamicNavbar = function() {
         </button>
     `;
 
-    const isPublicPage = currentPage === 'index.html' ||
-                         currentPage === 'login.html' ||
-                         currentPage === 'signup.html' ||
-                         currentPage === 'pending-approval.html' ||
-                         currentPage === 'monitoring.html' ||
-                         currentPage === 'intelligence.html' ||
-                         currentPage === 'network.html' ||
-                         currentPage.includes('login') ||
-                         currentPage.includes('signup') ||
-                         currentPage.includes('pending-approval');
+    const isPortalPage = SIIM_PORTAL_SLUGS.includes(slug);
+    const isLoggedIn = !!(session && (cachedRole === 'admin' || cachedRole === 'engineer' || cachedRole === 'client'));
+    const shouldRenderPortalNav = isPortalPage || (slug === 'support' && isLoggedIn);
 
-    const isLoggedIn = !!(session && (role === 'admin' || role === 'engineer' || role === 'client'));
-
-    if (isPublicPage || !isLoggedIn) {
-        // PUBLIC PAGES (index.html, login.html, signup.html, marketing pages, or support.html while logged out)
-        // 3-Zone Locked Layout: Left Logo | Center Public Links | Right Night Mode FIRST + Sign In / Log Out at far right
-        if (logoLink) {
-            logoLink.setAttribute('href', 'index.html');
-        }
-
-        const showLogoutOnPublic = isLoggedIn && !currentPage.includes('login') && !currentPage.includes('signup') && !currentPage.includes('pending-approval');
-
-        if (navLinksContainer) {
-            navLinksContainer.innerHTML = `
-                <li><a href="index.html" class="nav-link ${currentPage === 'index.html' ? 'active' : ''}">Home</a></li>
-                <li><a href="monitoring.html" class="nav-link ${currentPage === 'monitoring.html' ? 'active' : ''}">Monitoring</a></li>
-                <li><a href="intelligence.html" class="nav-link ${currentPage === 'intelligence.html' ? 'active' : ''}">Intelligence</a></li>
-                <li><a href="network.html" class="nav-link ${currentPage === 'network.html' ? 'active' : ''}">Network</a></li>
-                <li><a href="support.html" class="nav-link ${currentPage === 'support.html' ? 'active' : ''}">Support</a></li>
-                <li class="drawer-cta-item">
-                    ${showLogoutOnPublic
-                        ? `<button type="button" class="drawer-cta drawer-cta-logout" id="drawerLogoutBtn">Log Out</button>`
-                        : `<a href="login.html" class="drawer-cta drawer-cta-signin">Sign In</a>`
-                    }
-                </li>
-            `;
-        }
-
-        if (rightContainer) {
-            rightContainer.innerHTML = `
-                <div class="nav-right-controls-group" style="display: flex; align-items: center; gap: 1rem;">
-                    ${themeSwitchHtml}
-                    ${showLogoutOnPublic
-                        ? `<button id="logoutBtn" type="button" class="btn-logout" style="padding: 0.5rem 1.1rem; font-size: 14px; font-weight: 600; border-radius: 8px;">Log Out</button>`
-                        : `<a href="login.html" class="btn btn-outline nav-cta-btn" id="navCtaBtn" style="padding: 0.5rem 1.1rem; font-size: 14px; font-weight: 600; text-decoration: none; border-radius: 8px;">Sign In</a>`
-                    }
-                </div>
-            `;
-        }
-
-        if (showLogoutOnPublic) {
-            const logoutBtn = document.getElementById('logoutBtn');
-            if (logoutBtn) logoutBtn.onclick = function(e) { if (window.logout) window.logout(e); };
-            const drawerLogoutBtn = document.getElementById('drawerLogoutBtn');
-            if (drawerLogoutBtn) drawerLogoutBtn.onclick = function(e) { if (window.logout) window.logout(e); };
-        }
-
-    } else {
-        // PORTAL & DASHBOARD PAGES (systems.html, dashboard.html, water-dashboard.html, custom-site.html, facility-water.html, engineer-portal.html, and support.html when logged in)
-        // Remove Home, Monitoring, Intelligence, and Network completely
+    if (shouldRenderPortalNav) {
+        // PORTAL & DASHBOARD PAGES (systems, dashboard, water-dashboard, custom-site, facility-water, engineer-portal, and logged-in support)
+        // ALWAYS render portal navbar — never fall back to public navbar (Home/Monitoring/Intelligence/Network)
         // 3-Zone Locked Layout: Left Logo | Center Role-Scoped Links | Right Night Mode FIRST + Log Out at far right
-        if (role === 'admin' && typeof window.ensureAdminModalsExist === 'function') {
+        if (cachedRole === 'admin' && typeof window.ensureAdminModalsExist === 'function') {
             window.ensureAdminModalsExist();
         }
 
         if (logoLink) {
-            logoLink.setAttribute('href', 'systems.html');
+            logoLink.setAttribute('href', 'index.html');
         }
 
         let centerLinksHtml = '';
-        if (role === 'engineer' || role === 'admin') {
+        if (cachedRole === 'engineer' || cachedRole === 'admin') {
             centerLinksHtml = `
-                <li><a href="systems.html" class="nav-link ${currentPage === 'systems.html' ? 'active' : ''}">Systems</a></li>
+                <li><a href="systems.html" class="nav-link ${slug === 'systems' ? 'active' : ''}">Systems</a></li>
                 <li><a href="#" id="navAddNewSiteBtn" class="nav-link">Add New Site</a></li>
                 <li><a href="#" id="navMacroAnalytics" class="nav-link trigger-macro-analytics">Macro Analytics</a></li>
-                <li><a href="support.html" class="nav-link ${currentPage === 'support.html' ? 'active' : ''}">Support</a></li>
+                <li><a href="support.html" class="nav-link ${slug === 'support' ? 'active' : ''}">Support</a></li>
             `;
         } else {
-            // role === 'client'
+            // role === 'client' (or default while Supabase confirms role)
             centerLinksHtml = `
-                <li><a href="systems.html" class="nav-link ${currentPage === 'systems.html' ? 'active' : ''}">Systems</a></li>
-                <li><a href="support.html" class="nav-link ${currentPage === 'support.html' ? 'active' : ''}">Support</a></li>
+                <li><a href="systems.html" class="nav-link ${slug === 'systems' ? 'active' : ''}">Systems</a></li>
+                <li><a href="support.html" class="nav-link ${slug === 'support' ? 'active' : ''}">Support</a></li>
             `;
         }
 
@@ -507,6 +517,35 @@ window.renderDynamicNavbar = function() {
                 }
             };
         }
+
+    } else {
+        // PUBLIC PAGES (index, monitoring, intelligence, network, login, signup, pending-approval, or logged-out support)
+        // 3-Zone Locked Layout: Left Logo | Center Public Links | Right Night Mode FIRST + Sign In at far right
+        if (logoLink) {
+            logoLink.setAttribute('href', 'index.html');
+        }
+
+        if (navLinksContainer) {
+            navLinksContainer.innerHTML = `
+                <li><a href="index.html" class="nav-link ${slug === 'index' ? 'active' : ''}">Home</a></li>
+                <li><a href="monitoring.html" class="nav-link ${slug === 'monitoring' ? 'active' : ''}">Monitoring</a></li>
+                <li><a href="intelligence.html" class="nav-link ${slug === 'intelligence' ? 'active' : ''}">Intelligence</a></li>
+                <li><a href="network.html" class="nav-link ${slug === 'network' ? 'active' : ''}">Network</a></li>
+                <li><a href="support.html" class="nav-link ${slug === 'support' ? 'active' : ''}">Support</a></li>
+                <li class="drawer-cta-item">
+                    <a href="login.html" class="drawer-cta drawer-cta-signin">Sign In</a>
+                </li>
+            `;
+        }
+
+        if (rightContainer) {
+            rightContainer.innerHTML = `
+                <div class="nav-right-controls-group" style="display: flex; align-items: center; gap: 1rem;">
+                    ${themeSwitchHtml}
+                    <a href="login.html" class="btn btn-outline nav-cta-btn" id="navCtaBtn" style="padding: 0.5rem 1.1rem; font-size: 14px; font-weight: 600; text-decoration: none; border-radius: 8px;">Sign In</a>
+                </div>
+            `;
+        }
     }
 
     if (typeof window.updateToggleSwitch === 'function') {
@@ -522,27 +561,20 @@ window.renderDynamicNavbar = function() {
     }
 };
 
-// Dynamic active nav link auto-highlighter
+// Dynamic active nav link auto-highlighter (supports both clean URLs and .html paths)
 window.highlightActiveNavLink = function() {
-    let currentPath = window.location.pathname.toLowerCase().replace(/\\/g, '/');
-    let segments = currentPath.split('/').filter(Boolean);
-    let currentPage = segments.pop() || 'index.html';
-
-    // Normalize root, folder paths or index
-    if (!currentPage.includes('.html') || currentPage === '' || currentPage === 'fmp%20website' || currentPage === 'fmp website') {
-        currentPage = 'index.html';
-    }
+    const currentSlug = getNormalizedPageSlug();
 
     const navLinks = document.querySelectorAll('#dynamicNavLinks a, .nav-links a, nav.main-header-nav a');
     navLinks.forEach(link => {
         link.classList.remove('active');
         const href = (link.getAttribute('href') || '').toLowerCase().trim();
-        const linkPage = href.split('/').filter(Boolean).pop() || '';
+        if (!href || href === '#') return;
+        const cleanHref = href.split('#')[0].split('?')[0].replace(/\/+$/, '');
+        const rawSeg = cleanHref.split('/').filter(Boolean).pop() || 'index';
+        const linkSlug = rawSeg.replace(/\.html$/i, '') || 'index';
 
-        // Match current page
-        if (linkPage === currentPage) {
-            link.classList.add('active');
-        } else if ((currentPage === 'index.html') && (linkPage === 'index.html' || href === '/' || href === './' || href === 'index.html#hero')) {
+        if (linkSlug === currentSlug) {
             link.classList.add('active');
         }
     });
@@ -884,7 +916,10 @@ document.addEventListener('DOMContentLoaded', () => {
         badge.textContent = displayName;
     });
 
-    if (window.supabaseClient && window.supabaseClient.auth && sessionStorage.getItem('siim_logged_out') !== 'true') {
+    const hydratedSlug = getNormalizedPageSlug();
+    const isPublicOrAuthScreen = SIIM_PUBLIC_SLUGS.includes(hydratedSlug) || SIIM_AUTH_SLUGS.includes(hydratedSlug);
+
+    if (window.supabaseClient && window.supabaseClient.auth && !isPublicOrAuthScreen && sessionStorage.getItem('siim_logged_out') !== 'true') {
         window.supabaseClient.auth.getSession().then(async ({ data }) => {
             const activeSession = data && data.session ? data.session : null;
             if (activeSession && activeSession.user) {
@@ -902,9 +937,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
 
                 // Ensure siim_session is marked active when a valid Supabase session exists
-                const currentPageName = window.location.pathname.toLowerCase().split('/').filter(Boolean).pop() || 'index.html';
-                const isAuthScreen = currentPageName.includes('login') || currentPageName.includes('signup') || currentPageName.includes('pending-approval');
-                if (!isAuthScreen && localStorage.getItem('siim_session') !== 'active') {
+                if (localStorage.getItem('siim_session') !== 'active') {
                     localStorage.setItem('siim_session', 'active');
                 }
 
@@ -944,7 +977,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     }
                 } catch (e) {}
 
-                if (!isAuthScreen && typeof window.renderDynamicNavbar === 'function') {
+                if (typeof window.renderDynamicNavbar === 'function') {
                     window.renderDynamicNavbar();
                 }
                 if (typeof window.updateProfileLabels === 'function') {
