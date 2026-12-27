@@ -7,6 +7,83 @@
     <title>Create Account | SIIM Telemetry Portal</title>
     <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="css/style.css?v=23">
+    <style>
+        .signup-card.auth-card-container {
+            max-width: 720px !important;
+            min-width: 0 !important;
+            width: 100% !important;
+            padding: 44px 44px !important;
+        }
+
+        .signup-row-2col {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 1.25rem;
+            align-items: end;
+        }
+
+        .signup-row-2col.signup-row-region {
+            align-items: start;
+        }
+
+        .signup-card .auth-input-field:not(.has-eye) {
+            padding-right: 18px !important;
+        }
+
+        #signupRegion,
+        #signupSubRegion {
+            color-scheme: dark;
+            background-color: #0f172a !important;
+            color: #f8fafc !important;
+            border: 1px solid rgba(148, 163, 184, 0.38) !important;
+            padding-right: 36px !important;
+            cursor: pointer;
+        }
+
+        #signupRegion option,
+        #signupSubRegion option {
+            background-color: #0f172a;
+            color: #f8fafc;
+        }
+
+        #signupRegion optgroup,
+        #signupSubRegion optgroup {
+            background-color: #1e293b;
+            color: #ff7a33;
+            font-weight: 700;
+        }
+
+        body.light-theme #signupRegion,
+        body.light-theme #signupSubRegion {
+            color-scheme: light;
+            background-color: #ffffff !important;
+            color: #0f172a !important;
+            border: 1px solid #cbd5e1 !important;
+        }
+
+        body.light-theme #signupRegion option,
+        body.light-theme #signupSubRegion option {
+            background-color: #ffffff;
+            color: #0f172a;
+        }
+
+        body.light-theme #signupRegion optgroup,
+        body.light-theme #signupSubRegion optgroup {
+            background-color: #f1f5f9;
+            color: #ea580c;
+        }
+
+        @media (max-width: 680px) {
+            .signup-card.auth-card-container {
+                padding: 32px 22px !important;
+            }
+
+            .signup-row-2col {
+                grid-template-columns: 1fr;
+                gap: 1rem;
+            }
+        }
+    </style>
 </head>
 
 <body class="dashboard-theme dark-theme" style="display: flex; flex-direction: column; min-height: 100vh; justify-content: space-between;">
@@ -51,7 +128,7 @@
 
     <!-- SignUp Main Container -->
     <main class="container" style="display: flex; align-items: center; justify-content: center; flex: 1; min-height: calc(100vh - 180px); padding: 4rem 1rem;">
-        <div class="card auth-card-container" style="max-width: 520px; width: 100%;">
+        <div class="card auth-card-container signup-card">
             
             <div style="text-align: center;">
                 <h1 class="auth-title">Register Facility Account</h1>
@@ -62,32 +139,32 @@
 
             <!-- STEP 1: Registration Form -->
             <form id="signupForm">
-                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;" class="auth-form-group">
+                <div class="auth-form-group signup-row-2col">
                     <div>
-                        <label class="auth-label">Full Name</label>
+                        <label class="auth-label" for="signupName">Full Name</label>
                         <input type="text" id="signupName" name="name" autocomplete="name" class="auth-input-field" required placeholder="John Doe">
                     </div>
                     <div>
-                        <label class="auth-label">Work Email</label>
+                        <label class="auth-label" for="signupEmail">Work Email</label>
                         <input type="email" id="signupEmail" name="email" autocomplete="username webauthn" class="auth-input-field" required placeholder="name@brand.com">
                     </div>
                 </div>
 
-                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;" class="auth-form-group">
+                <div class="auth-form-group signup-row-2col">
                     <div>
                         <label class="auth-label" for="signupCompany">Company / Brand Name</label>
                         <input type="text" id="signupCompany" name="organization" autocomplete="organization" class="auth-input-field" required placeholder="e.g., McDonald's, KFC">
                     </div>
                     <div>
-                        <label class="auth-label" for="phoneInput">Phone Number (for SMS &amp; account security)</label>
+                        <label class="auth-label" for="phoneInput">Phone Number</label>
                         <input type="tel" id="phoneInput" name="phone" autocomplete="tel" class="auth-input-field" required placeholder="+44 7123 456789">
                     </div>
                 </div>
 
-                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;" class="auth-form-group">
+                <div class="auth-form-group signup-row-2col signup-row-region">
                     <div>
                         <label class="auth-label" for="signupRegion">Region</label>
-                        <select id="signupRegion" name="region" class="auth-input-field" required style="color-scheme: dark; cursor: pointer;">
+                        <select id="signupRegion" name="region" class="auth-input-field" required>
                             <option value="" disabled selected>Select UK Region</option>
                             <optgroup label="England">
                                 <option value="Yorkshire and the Humber">Yorkshire and the Humber</option>
@@ -120,7 +197,7 @@
 
                 <div id="subRegionContainer" class="auth-form-group" style="display: none;">
                     <label class="auth-label" for="signupSubRegion">Sub-Region / Area</label>
-                    <select id="signupSubRegion" name="sub_region" class="auth-input-field" style="color-scheme: dark; cursor: pointer;">
+                    <select id="signupSubRegion" name="sub_region" class="auth-input-field">
                         <option value="" disabled selected>Select Sub-Region / Area</option>
                     </select>
                 </div>
