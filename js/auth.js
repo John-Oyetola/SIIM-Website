@@ -273,13 +273,119 @@ window.signInWithEmail = async function(email, password) {
     return { user: authData.user, role: normalized, company_id: finalProfile?.company_id || '', company_name: companyName || '' };
 };
 
+// UK Sub-Region Lookup Map & Live Free postcodes.io Validator
+window.UK_SUB_REGIONS = {
+    'Yorkshire and the Humber': [
+        'West Yorkshire',
+        'South Yorkshire',
+        'North Yorkshire',
+        'East Riding of Yorkshire',
+        'North Lincolnshire',
+        'North East Lincolnshire'
+    ],
+    'North East': [
+        'Tyne and Wear',
+        'County Durham',
+        'Northumberland',
+        'Tees Valley'
+    ],
+    'North West': [
+        'Greater Manchester',
+        'Merseyside',
+        'Lancashire',
+        'Cheshire',
+        'Cumbria'
+    ],
+    'East Midlands': [
+        'Derbyshire',
+        'Nottinghamshire',
+        'Leicestershire',
+        'Lincolnshire',
+        'Northamptonshire',
+        'Rutland'
+    ],
+    'West Midlands': [
+        'West Midlands (Metro)',
+        'Staffordshire',
+        'Warwickshire',
+        'Worcestershire',
+        'Shropshire',
+        'Herefordshire'
+    ]
+};
+
+window.validateUkPostcode = async function(rawPostcode, selectedRegion = '') {
+    const trimmed = String(rawPostcode || '').trim().toUpperCase();
+    const stripped = trimmed.replace(/\s+/g, '');
+
+    if (!stripped) {
+        return {
+            valid: false,
+            postcode: '',
+            error: 'Postcode not found — please check and try again.'
+        };
+    }
+
+    try {
+        const res = await fetch(`https://api.postcodes.io/postcodes/${encodeURIComponent(stripped)}`);
+        if (!res.ok) {
+            return {
+                valid: false,
+                postcode: trimmed,
+                error: 'Postcode not found — please check and try again.'
+            };
+        }
+
+        const payload = await res.json();
+        if (!payload || payload.status !== 200 || !payload.result) {
+            return {
+                valid: false,
+                postcode: trimmed,
+                error: 'Postcode not found — please check and try again.'
+            };
+        }
+
+        const result = payload.result;
+        const normalizedPostcode = (result.postcode || trimmed).toUpperCase();
+        const returnedRegion = String(result.region || result.country || '').trim();
+        const areaName = String(result.admin_district || result.parish || result.admin_ward || result.admin_county || '').trim();
+
+        const normSelected = String(selectedRegion || '').trim().toLowerCase();
+        const normReturned = returnedRegion.toLowerCase();
+        const regionMismatch = !!(normSelected && normReturned && normSelected !== normReturned);
+
+        return {
+            valid: true,
+            postcode: normalizedPostcode,
+            area: areaName,
+            region: returnedRegion,
+            country: result.country || '',
+            regionMismatch,
+            warning: regionMismatch
+                ? `This postcode appears to be in ${returnedRegion} — please double-check your selection.`
+                : ''
+        };
+    } catch (err) {
+        console.warn('SIIM Postcode validation request failed:', err);
+        return {
+            valid: false,
+            postcode: trimmed,
+            error: 'Postcode not found — please check and try again.'
+        };
+    }
+};
+
 // 3. Supabase Email Registration (Step 1: Create Account)
-window.signUpWithEmail = async function(email, password, fullName = '', company = '', phone = '') {
+window.signUpWithEmail = async function(email, password, fullName = '', company = '', phone = '', locationData = {}) {
     const assignedRole = 'client';
     const accountStatus = 'pending';
 
     const sanitizedPhone = (phone || '').trim();
     const sanitizedCompanyName = (company || '').trim();
+    const sanitizedRegion = (locationData && locationData.region ? String(locationData.region) : '').trim() || null;
+    const sanitizedSubRegion = (locationData && locationData.sub_region ? String(locationData.sub_region) : '').trim() || null;
+    const sanitizedPostcode = (locationData && locationData.postcode ? String(locationData.postcode) : '').trim().toUpperCase() || null;
+
     if (!sanitizedPhone) {
         throw new Error('A valid phone number is required for SMS & account security.');
     }
@@ -296,6 +402,9 @@ window.signUpWithEmail = async function(email, password, fullName = '', company 
             company_name: sanitizedCompanyName,
             company: sanitizedCompanyName,
             company_id: null,
+            region: sanitizedRegion,
+            sub_region: sanitizedSubRegion,
+            postcode: sanitizedPostcode,
             role: assignedRole,
             status: accountStatus,
             is_approved: false,
@@ -312,7 +421,7 @@ window.signUpWithEmail = async function(email, password, fullName = '', company 
         console.error('Error persisting to siim_registered_users:', e);
     }
 
-    // 2. Supabase Auth signup — save company_name ONLY (leave company_id null for admin assignment)
+    // 2. Supabase Auth signup — save company_name, region, sub_region, postcode (leave company_id null for admin assignment)
     let data = null;
     let error = null;
     try {
@@ -326,6 +435,9 @@ window.signUpWithEmail = async function(email, password, fullName = '', company 
                     full_name: fullName,
                     company_name: sanitizedCompanyName,
                     company_id: null,
+                    region: sanitizedRegion,
+                    sub_region: sanitizedSubRegion,
+                    postcode: sanitizedPostcode,
                     role: assignedRole,
                     status: accountStatus,
                     is_approved: false,
@@ -356,7 +468,7 @@ window.signUpWithEmail = async function(email, password, fullName = '', company 
         }
     }
 
-    // 3. Persist entered company_name to public.profiles.company_name while keeping company_id strictly null
+    // 3. Persist company_name, region, sub_region, postcode into public.profiles while keeping company_id strictly null
     if (client && data && data.user && data.user.id) {
         try {
             const { error: upsertErr } = await client.from('profiles').upsert({
@@ -368,6 +480,9 @@ window.signUpWithEmail = async function(email, password, fullName = '', company 
                 full_name: fullName || '',
                 company_name: sanitizedCompanyName || null,
                 company_id: null,
+                region: sanitizedRegion,
+                sub_region: sanitizedSubRegion,
+                postcode: sanitizedPostcode,
                 phone: sanitizedPhone,
                 updated_at: new Date().toISOString()
             });
@@ -377,11 +492,14 @@ window.signUpWithEmail = async function(email, password, fullName = '', company 
                     email: data.user.email || email,
                     role: 'pending',
                     company_name: sanitizedCompanyName || null,
-                    company_id: null
+                    company_id: null,
+                    region: sanitizedRegion,
+                    sub_region: sanitizedSubRegion,
+                    postcode: sanitizedPostcode
                 });
             }
         } catch (e) {
-            console.warn('Profile company_name write on signup:', e);
+            console.warn('Profile signup location/company write:', e);
         }
     }
 
@@ -393,6 +511,9 @@ window.signUpWithEmail = async function(email, password, fullName = '', company 
     sessionStorage.setItem('pendingUserFullName', displayName);
     sessionStorage.setItem('pendingUserRole', assignedRole);
     sessionStorage.setItem('pendingUserCompany', sanitizedCompanyName);
+    sessionStorage.setItem('pendingUserRegion', sanitizedRegion || '');
+    sessionStorage.setItem('pendingUserSubRegion', sanitizedSubRegion || '');
+    sessionStorage.setItem('pendingUserPostcode', sanitizedPostcode || '');
 
     return data;
 };
@@ -499,12 +620,16 @@ window.verifyMfaTotp = async function(factorId, code) {
         throw new Error('Invalid MFA verification code: ' + verifyRes.error.message);
     }
 
-    // Insert or update profile record in public.profiles with status: 'pending', role: 'pending', company_name saved & company_id strictly null
+    // Insert or update profile record in public.profiles with status: 'pending', role: 'pending', company_name/region/sub_region/postcode saved & company_id strictly null
     try {
         const { data: userData } = await supabaseClient.auth.getUser();
         const user = userData ? userData.user : null;
         if (user) {
             const enteredCompanyName = (user.user_metadata?.company_name || sessionStorage.getItem('pendingUserCompany') || user.user_metadata?.company || '').trim();
+            const enteredRegion = (user.user_metadata?.region || sessionStorage.getItem('pendingUserRegion') || '').trim() || null;
+            const enteredSubRegion = (user.user_metadata?.sub_region || sessionStorage.getItem('pendingUserSubRegion') || '').trim() || null;
+            const enteredPostcode = (user.user_metadata?.postcode || sessionStorage.getItem('pendingUserPostcode') || '').trim().toUpperCase() || null;
+
             const { error: upsertErr } = await supabaseClient.from('profiles').upsert({
                 id: user.id,
                 email: user.email,
@@ -514,6 +639,9 @@ window.verifyMfaTotp = async function(factorId, code) {
                 full_name: user.user_metadata?.full_name || '',
                 company_name: enteredCompanyName || null,
                 company_id: null,
+                region: enteredRegion,
+                sub_region: enteredSubRegion,
+                postcode: enteredPostcode,
                 phone: user.user_metadata?.phone || '',
                 updated_at: new Date().toISOString()
             });
@@ -523,7 +651,10 @@ window.verifyMfaTotp = async function(factorId, code) {
                     email: user.email,
                     role: 'pending',
                     company_name: enteredCompanyName || null,
-                    company_id: null
+                    company_id: null,
+                    region: enteredRegion,
+                    sub_region: enteredSubRegion,
+                    postcode: enteredPostcode
                 });
             }
         }

@@ -75,13 +75,54 @@
 
                 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;" class="auth-form-group">
                     <div>
-                        <label class="auth-label">Company / Brand</label>
-                        <input type="text" id="signupCompany" name="organization" autocomplete="organization" class="auth-input-field" required placeholder="e.g. Wagamama">
+                        <label class="auth-label" for="signupCompany">Company / Brand Name</label>
+                        <input type="text" id="signupCompany" name="organization" autocomplete="organization" class="auth-input-field" required placeholder="e.g., McDonald's, KFC">
                     </div>
                     <div>
-                        <label class="auth-label">Phone Number (for SMS &amp; account security)</label>
+                        <label class="auth-label" for="phoneInput">Phone Number (for SMS &amp; account security)</label>
                         <input type="tel" id="phoneInput" name="phone" autocomplete="tel" class="auth-input-field" required placeholder="+44 7123 456789">
                     </div>
+                </div>
+
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;" class="auth-form-group">
+                    <div>
+                        <label class="auth-label" for="signupRegion">Region</label>
+                        <select id="signupRegion" name="region" class="auth-input-field" required style="color-scheme: dark; cursor: pointer;">
+                            <option value="" disabled selected>Select UK Region</option>
+                            <optgroup label="England">
+                                <option value="Yorkshire and the Humber">Yorkshire and the Humber</option>
+                                <option value="North East">North East</option>
+                                <option value="North West">North West</option>
+                                <option value="East Midlands">East Midlands</option>
+                                <option value="West Midlands">West Midlands</option>
+                                <option value="East of England">East of England</option>
+                                <option value="London">London</option>
+                                <option value="South East">South East</option>
+                                <option value="South West">South West</option>
+                            </optgroup>
+                            <optgroup label="Scotland">
+                                <option value="Scotland">Scotland</option>
+                            </optgroup>
+                            <optgroup label="Wales">
+                                <option value="Wales">Wales</option>
+                            </optgroup>
+                            <optgroup label="Northern Ireland">
+                                <option value="Northern Ireland">Northern Ireland</option>
+                            </optgroup>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="auth-label" for="signupPostcode">Site Postcode</label>
+                        <input type="text" id="signupPostcode" name="postcode" autocomplete="postal-code" class="auth-input-field" required placeholder="e.g., WF1 1QS" style="text-transform: uppercase;">
+                        <small id="postcodeStatus" style="display: block; margin-top: 0.4rem; font-size: 0.78rem; line-height: 1.4; min-height: 1.1rem;"></small>
+                    </div>
+                </div>
+
+                <div id="subRegionContainer" class="auth-form-group" style="display: none;">
+                    <label class="auth-label" for="signupSubRegion">Sub-Region / Area</label>
+                    <select id="signupSubRegion" name="sub_region" class="auth-input-field" style="color-scheme: dark; cursor: pointer;">
+                        <option value="" disabled selected>Select Sub-Region / Area</option>
+                    </select>
                 </div>
 
                 <div class="auth-form-group">
@@ -250,7 +291,7 @@
     <!-- Supabase CDN + Auth Scripts -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="js/supabase-config.js"></script>
-    <script src="js/auth.js?v=26"></script>
+    <script src="js/auth.js?v=27"></script>
     <script src="js/main.js?v=26"></script>
     <script>
         // Redirect if already logged in as admin
@@ -296,7 +337,111 @@
                 };
             }
 
-            // Step 1 & 2: Signup Form Submit -> Trigger MFA enrollment
+            // UK Region -> Conditional Sub-Region Selector & Live postcodes.io Validation
+            const regionSelect = document.getElementById('signupRegion');
+            const subRegionContainer = document.getElementById('subRegionContainer');
+            const subRegionSelect = document.getElementById('signupSubRegion');
+            const postcodeInput = document.getElementById('signupPostcode');
+            const postcodeStatus = document.getElementById('postcodeStatus');
+
+            const subRegionsMap = window.UK_SUB_REGIONS || {
+                'Yorkshire and the Humber': ['West Yorkshire', 'South Yorkshire', 'North Yorkshire', 'East Riding of Yorkshire', 'North Lincolnshire', 'North East Lincolnshire'],
+                'North East': ['Tyne and Wear', 'County Durham', 'Northumberland', 'Tees Valley'],
+                'North West': ['Greater Manchester', 'Merseyside', 'Lancashire', 'Cheshire', 'Cumbria'],
+                'East Midlands': ['Derbyshire', 'Nottinghamshire', 'Leicestershire', 'Lincolnshire', 'Northamptonshire', 'Rutland'],
+                'West Midlands': ['West Midlands (Metro)', 'Staffordshire', 'Warwickshire', 'Worcestershire', 'Shropshire', 'Herefordshire']
+            };
+
+            let lastPostcodeCheck = null;
+
+            function renderPostcodeStatus(result) {
+                if (!postcodeStatus) return;
+                if (!result) {
+                    postcodeStatus.innerHTML = '';
+                    return;
+                }
+                if (!result.valid) {
+                    postcodeStatus.innerHTML = `<span style="color: #ef4444; font-weight: 600;">${result.error || 'Postcode not found — please check and try again.'}</span>`;
+                    return;
+                }
+                const verifiedLabel = result.area
+                    ? `${result.area}, ${result.region}`
+                    : result.region;
+                let html = `<span style="color: #22c55e; font-weight: 600;">✓ Verified: ${verifiedLabel}</span>`;
+                if (result.regionMismatch && result.warning) {
+                    html += `<span style="display: block; color: #f59e0b; font-weight: 600; margin-top: 0.25rem;">⚠ ${result.warning}</span>`;
+                }
+                postcodeStatus.innerHTML = html;
+            }
+
+            async function runPostcodeCheck() {
+                if (!postcodeInput) return null;
+                const rawVal = postcodeInput.value.trim().toUpperCase();
+                postcodeInput.value = rawVal;
+                if (!rawVal) {
+                    lastPostcodeCheck = null;
+                    renderPostcodeStatus(null);
+                    return null;
+                }
+                if (postcodeStatus) {
+                    postcodeStatus.innerHTML = '<span style="color: #94a3b8;">Checking UK postcode...</span>';
+                }
+                const selectedRegion = regionSelect ? regionSelect.value : '';
+                const result = await window.validateUkPostcode(rawVal, selectedRegion);
+                if (result.valid && result.postcode) {
+                    postcodeInput.value = result.postcode;
+                }
+                lastPostcodeCheck = result;
+                renderPostcodeStatus(result);
+                return result;
+            }
+
+            if (regionSelect && subRegionContainer && subRegionSelect) {
+                regionSelect.addEventListener('change', () => {
+                    const selected = regionSelect.value;
+                    const areas = subRegionsMap[selected];
+                    if (areas && areas.length > 0) {
+                        subRegionSelect.innerHTML = '<option value="" disabled selected>Select Sub-Region / Area</option>' +
+                            areas.map(area => `<option value="${area}">${area}</option>`).join('');
+                        subRegionSelect.required = true;
+                        subRegionContainer.style.display = 'block';
+                    } else {
+                        subRegionSelect.innerHTML = '<option value="" disabled selected>Select Sub-Region / Area</option>';
+                        subRegionSelect.value = '';
+                        subRegionSelect.required = false;
+                        subRegionContainer.style.display = 'none';
+                    }
+
+                    // Re-evaluate mismatch warning if postcode was already verified
+                    if (lastPostcodeCheck && lastPostcodeCheck.valid) {
+                        const normSel = String(selected || '').trim().toLowerCase();
+                        const normRet = String(lastPostcodeCheck.region || '').trim().toLowerCase();
+                        lastPostcodeCheck.regionMismatch = !!(normSel && normRet && normSel !== normRet);
+                        lastPostcodeCheck.warning = lastPostcodeCheck.regionMismatch
+                            ? `This postcode appears to be in ${lastPostcodeCheck.region} — please double-check your selection.`
+                            : '';
+                        renderPostcodeStatus(lastPostcodeCheck);
+                    }
+                });
+            }
+
+            if (postcodeInput) {
+                postcodeInput.addEventListener('input', () => {
+                    const start = postcodeInput.selectionStart;
+                    const end = postcodeInput.selectionEnd;
+                    postcodeInput.value = postcodeInput.value.toUpperCase();
+                    if (typeof start === 'number' && typeof end === 'number') {
+                        try { postcodeInput.setSelectionRange(start, end); } catch (e) {}
+                    }
+                    lastPostcodeCheck = null;
+                });
+
+                postcodeInput.addEventListener('blur', () => {
+                    runPostcodeCheck();
+                });
+            }
+
+            // Step 1 & 2: Signup Form Submit -> Validate Postcode -> Trigger MFA enrollment
             if (form) {
                 form.addEventListener('submit', async (e) => {
                     e.preventDefault();
@@ -311,15 +456,40 @@
                     const company = companyInput ? companyInput.value.trim() : '';
                     const phone = phoneInput ? phoneInput.value.trim() : '';
                     const password = passwordInput ? passwordInput.value.trim() : '';
+                    const region = regionSelect ? regionSelect.value.trim() : '';
+                    const subRegion = (subRegionContainer && subRegionContainer.style.display !== 'none' && subRegionSelect)
+                        ? (subRegionSelect.value.trim() || null)
+                        : null;
+                    const rawPostcode = postcodeInput ? postcodeInput.value.trim().toUpperCase() : '';
 
                     const btn = form.querySelector('button[type="submit"]');
                     btn.disabled = true;
-                    btn.textContent = 'Creating Account...';
+                    btn.textContent = 'Validating Postcode...';
                     if (msgBanner) msgBanner.style.display = 'none';
 
                     try {
-                        // Step 1: SignUp
-                        await signUpWithEmail(email, password, fullName, company, phone);
+                        // Validate UK postcode against postcodes.io before proceeding
+                        let checkResult = lastPostcodeCheck;
+                        if (!checkResult || !checkResult.valid || checkResult.postcode.replace(/\s+/g, '') !== rawPostcode.replace(/\s+/g, '')) {
+                            checkResult = await runPostcodeCheck();
+                        }
+
+                        if (!checkResult || !checkResult.valid) {
+                            btn.disabled = false;
+                            btn.textContent = 'Continue to MFA Setup →';
+                            if (postcodeInput) postcodeInput.focus();
+                            return;
+                        }
+
+                        const normalizedPostcode = checkResult.postcode || rawPostcode;
+                        btn.textContent = 'Creating Account...';
+
+                        // Step 1: SignUp with company_name, region, sub_region, postcode (company_id remains null)
+                        await signUpWithEmail(email, password, fullName, company, phone, {
+                            region: region,
+                            sub_region: subRegion,
+                            postcode: normalizedPostcode
+                        });
 
                         // Step 2: Enroll TOTP MFA (populates mfaQrWrapper & mfaSecretDisplay)
                         btn.textContent = 'Generating Authenticator Key...';
