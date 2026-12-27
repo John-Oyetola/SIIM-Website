@@ -186,33 +186,6 @@
             <div id="allSitesContainer"></div>
         </div>
 
-        <!-- Add New Site Modal -->
-        <div id="addSiteModal" class="modal-overlay">
-            <div class="modal-box add-site-modal-box">
-                <button onclick="closeAddSiteModal()" class="modal-close-btn">&times;</button>
-                <h2 class="add-site-title">
-                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                        <circle cx="12" cy="12" r="10"></circle>
-                        <line x1="12" y1="8" x2="12" y2="16"></line>
-                        <line x1="8" y1="12" x2="16" y2="12"></line>
-                    </svg>
-                    Add New Site
-                </h2>
-                <p class="add-site-subtitle">Register a new facility to monitor on your dashboard.</p>
-                <form id="addSiteForm">
-                    <div class="form-field-group">
-                        <label class="form-field-label">Company / Site Name</label>
-                        <input type="text" id="newSiteName" required placeholder="e.g. Apex Manufacturing" class="form-field-input">
-                    </div>
-                    <div class="form-field-group-last">
-                        <label class="form-field-label">Location</label>
-                        <input type="text" id="newSiteLocation" required placeholder="e.g. Leeds, West Yorkshire" class="form-field-input">
-                    </div>
-                    <button type="submit" class="btn btn-primary btn-add-site">Done — Create Site</button>
-                </form>
-            </div>
-        </div>
-
         <!-- Local Profile Dropdown Modal -->
         <div id="profileDropdown" class="profile-dropdown">
             <div class="profile-img-wrap">
@@ -349,10 +322,10 @@
 
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="js/supabase-config.js"></script>
-    <script src="js/auth.js?v=29"></script>
+    <script src="js/auth.js?v=30"></script>
     <script src="js/site-data.js"></script>
-    <script src="js/main.js?v=29"></script>
-    <script src="js/dashboard.js?v=29"></script>
+    <script src="js/main.js?v=30"></script>
+    <script src="js/dashboard.js?v=30"></script>
 </body>
 
 </html>

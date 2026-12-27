@@ -460,46 +460,7 @@ function deleteCustomSite(id) {
     });
 })();
 
-// === Add New Site Modal ===
-function openAddSiteModal() {
-    const modal = document.getElementById('addSiteModal');
-    if (!modal) return;
-    modal.style.display = 'flex';
-    setTimeout(() => modal.classList.add('active'), 10);
-}
-
-function closeAddSiteModal() {
-    const modal = document.getElementById('addSiteModal');
-    if (!modal) return;
-    modal.classList.remove('active');
-    setTimeout(() => modal.style.display = 'none', 300);
-}
-
-const addSiteModalEl = document.getElementById('addSiteModal');
-if (addSiteModalEl) {
-    addSiteModalEl.addEventListener('click', (e) => {
-        if (e.target === e.currentTarget) closeAddSiteModal();
-    });
-}
-
-const addSiteFormEl = document.getElementById('addSiteForm');
-if (addSiteFormEl) {
-    addSiteFormEl.addEventListener('submit', (e) => {
-        e.preventDefault();
-        const name = document.getElementById('newSiteName').value.trim();
-        const location = document.getElementById('newSiteLocation').value.trim();
-        if (!name || !location) return;
-
-        const id = 'custom_' + Date.now();
-        const customSites = JSON.parse(localStorage.getItem('heyCustomSites') || '[]');
-        customSites.push({ id, name, location, created: new Date().toISOString() });
-        localStorage.setItem('heyCustomSites', JSON.stringify(customSites));
-
-        e.target.reset();
-        closeAddSiteModal();
-        renderAllSites();
-    });
-}
+// Add New Site Modal is now managed globally via window.openAddSiteModal() in js/main.js (Supabase public.companies)
 
 // === Daily Alarm Summary System ===
 function buildAlarmSummary() {

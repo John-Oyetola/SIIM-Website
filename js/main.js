@@ -510,10 +510,8 @@ window.renderDynamicNavbar = function() {
         if (addNewSiteBtn) {
             addNewSiteBtn.onclick = function(e) {
                 e.preventDefault();
-                if (typeof window.openAddSiteModal === 'function' && document.getElementById('addSiteModal')) {
+                if (typeof window.openAddSiteModal === 'function') {
                     window.openAddSiteModal();
-                } else if (typeof window.showToast === 'function') {
-                    window.showToast('Add New Site module coming in the next build.');
                 }
             };
         }
@@ -994,6 +992,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
                 if (typeof window.renderWaterGrid === 'function') {
                     window.renderWaterGrid();
+                }
+                if (typeof window.loadSupabaseCompanies === 'function') {
+                    window.loadSupabaseCompanies();
                 }
             }
         }).catch(() => {});
@@ -2391,7 +2392,7 @@ document.addEventListener('click', function(e) {
   // Modal close buttons
   if (e.target.closest('.modal-close, .btn-modal-close, .modal-close-btn, .btn-cancel, #closeApprovalsModalBtn, #closeMacroModalBtn, #closeMacroModalX, #btnBottomCloseApprovals, #btnBottomCloseMacro, [data-dismiss="modal"]')) {
     e.preventDefault();
-    document.querySelectorAll('#pendingApprovalsModal, #macroAnalyticsModal, #cleaningBookingModal').forEach(m => {
+    document.querySelectorAll('#pendingApprovalsModal, #macroAnalyticsModal, #cleaningBookingModal, #siimAddSiteModal, #siimSiteCodeModal').forEach(m => {
       m.style.display = 'none';
       m.classList.remove('active');
     });
@@ -2401,7 +2402,7 @@ document.addEventListener('click', function(e) {
 // ESC Key listener to close modal cleanly
 document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
-        document.querySelectorAll('#pendingApprovalsModal, #macroAnalyticsModal, #cleaningBookingModal').forEach(m => {
+        document.querySelectorAll('#pendingApprovalsModal, #macroAnalyticsModal, #cleaningBookingModal, #siimAddSiteModal, #siimSiteCodeModal').forEach(m => {
             m.style.display = 'none';
             m.classList.remove('active');
         });
@@ -3106,5 +3107,742 @@ document.addEventListener('click', (e) => {
         // If window.currentTelemetryDataset is empty, allows event to proceed to existing simulation fallback
     }
 }, true);
+
+/* ==========================================================================
+   Supabase public.companies Management: Add New Site, DB site_code & Client Email
+   ========================================================================== */
+
+window.siimCompaniesCache = [];
+
+const SIIM_FALLBACK_UK_SUB_REGIONS = {
+    'Yorkshire and the Humber': ['West Yorkshire', 'South Yorkshire', 'North Yorkshire', 'East Riding of Yorkshire', 'North Lincolnshire', 'North East Lincolnshire'],
+    'North East': ['Tyne and Wear', 'County Durham', 'Northumberland', 'Tees Valley'],
+    'North West': ['Greater Manchester', 'Merseyside', 'Lancashire', 'Cheshire', 'Cumbria'],
+    'East Midlands': ['Derbyshire', 'Nottinghamshire', 'Leicestershire', 'Lincolnshire', 'Northamptonshire', 'Rutland'],
+    'West Midlands': ['West Midlands (Metro)', 'Staffordshire', 'Warwickshire', 'Worcestershire', 'Shropshire', 'Herefordshire']
+};
+
+function escapeHtmlSafe(val) {
+    return String(val ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function slugifySiteId(name, postcode) {
+    const raw = `${name || ''}-${postcode || ''}`
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .replace(/-+/g, '-');
+    return raw || `site-${Date.now()}`;
+}
+
+function getSiteMonitoringTypesMap() {
+    try {
+        return JSON.parse(localStorage.getItem('siim_site_monitoring_types') || '{}');
+    } catch (e) {
+        return {};
+    }
+}
+
+function saveSiteMonitoringType(siteId, monitoringType) {
+    if (!siteId || !monitoringType) return;
+    try {
+        const map = getSiteMonitoringTypesMap();
+        map[siteId] = monitoringType;
+        localStorage.setItem('siim_site_monitoring_types', JSON.stringify(map));
+    } catch (e) {}
+}
+
+function buildSiteCodeMailtoHref(company) {
+    const email = (company && company.client_email ? String(company.client_email) : '').trim();
+    const siteName = (company && company.name ? String(company.name) : 'Your SIIM Facility').trim();
+    const siteCode = (company && company.site_code ? String(company.site_code) : '').trim();
+    const locationParts = [company?.sub_region, company?.region, company?.postcode].filter(Boolean).join(', ');
+
+    const subject = `Your SIIM Monitoring Portal Site Code — ${siteName}`;
+    const bodyLines = [
+        `Hello,`,
+        ``,
+        `Your facility "${siteName}"${locationParts ? ` (${locationParts})` : ''} has been registered on the SIIM Telemetry Platform.`,
+        ``,
+        `Site Code: ${siteCode}`,
+        ``,
+        `Please use this Site Code when creating your account on the SIIM portal so your account is securely linked to your facility.`,
+        ``,
+        `Best regards,`,
+        `SIIM Telemetry Operations — Hey Service Group`
+    ];
+    return `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(bodyLines.join('\n'))}`;
+}
+
+async function validateSitePostcodeFallback(rawPostcode, selectedRegion) {
+    if (typeof window.validateUkPostcode === 'function') {
+        return window.validateUkPostcode(rawPostcode, selectedRegion);
+    }
+    const trimmed = String(rawPostcode || '').trim().toUpperCase();
+    const stripped = trimmed.replace(/\s+/g, '');
+    if (!stripped) {
+        return { valid: false, postcode: '', error: 'Postcode not found — please check and try again.' };
+    }
+    try {
+        const res = await fetch(`https://api.postcodes.io/postcodes/${encodeURIComponent(stripped)}`);
+        if (!res.ok) return { valid: false, postcode: trimmed, error: 'Postcode not found — please check and try again.' };
+        const payload = await res.json();
+        if (!payload || payload.status !== 200 || !payload.result) {
+            return { valid: false, postcode: trimmed, error: 'Postcode not found — please check and try again.' };
+        }
+        const r = payload.result;
+        const normalizedPostcode = (r.postcode || trimmed).toUpperCase();
+        const returnedRegion = String(r.region || r.country || '').trim();
+        const area = String(r.admin_district || r.parish || r.admin_ward || r.admin_county || '').trim();
+        const normSel = String(selectedRegion || '').trim().toLowerCase();
+        const normRet = returnedRegion.toLowerCase();
+        const regionMismatch = !!(normSel && normRet && normSel !== normRet);
+        return {
+            valid: true,
+            postcode: normalizedPostcode,
+            area,
+            region: returnedRegion,
+            regionMismatch,
+            warning: regionMismatch ? `This postcode appears to be in ${returnedRegion} — please double-check your selection.` : ''
+        };
+    } catch (err) {
+        return { valid: false, postcode: trimmed, error: 'Postcode not found — please check and try again.' };
+    }
+}
+
+window.injectAddSiteModalHTML = function() {
+    if (document.getElementById('siimAddSiteModal')) return;
+
+    const modalDiv = document.createElement('div');
+    modalDiv.id = 'siimAddSiteModal';
+    modalDiv.className = 'modal-overlay';
+    modalDiv.style.cssText = 'display: none; position: fixed; inset: 0; width: 100vw; height: 100vh; background: rgba(0, 17, 31, 0.86); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); z-index: 10000; align-items: center; justify-content: center; padding: 1.25rem; box-sizing: border-box;';
+
+    modalDiv.innerHTML = `
+        <div class="modal-content glass-modal" style="background: #0b1622; border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 16px; width: 100%; max-width: 660px; max-height: 92vh; overflow-y: auto; padding: 2rem; box-shadow: 0 24px 60px rgba(0,0,0,0.75); position: relative; color: #f8fafc; box-sizing: border-box;">
+            <button type="button" id="closeAddSiteModalBtn" class="modal-close-btn" aria-label="Close modal" style="position: absolute; top: 1.15rem; right: 1.25rem; background: none; border: none; color: #94a3b8; font-size: 1.75rem; cursor: pointer; line-height: 1;">&times;</button>
+
+            <div style="margin-bottom: 1.5rem;">
+                <span style="color: #FF5A00; font-size: 0.75rem; font-weight: 800; text-transform: uppercase; letter-spacing: 1.5px; display: block; margin-bottom: 0.3rem;">SUPABASE SITE PROVISIONING</span>
+                <h2 style="font-size: 1.45rem; font-weight: 800; color: #ffffff; margin: 0 0 0.35rem 0;">Add New Monitored Site</h2>
+                <p style="font-size: 0.88rem; color: #94a3b8; margin: 0;">Register a client facility in Supabase. A secure Site Code is generated automatically by the database.</p>
+            </div>
+
+            <div id="addSiteErrorBanner" class="protocol-banner banner-danger" style="display: none; padding: 0.8rem 1rem; font-size: 0.88rem; margin-bottom: 1.25rem; border-radius: 8px;"></div>
+
+            <form id="siimAddSiteForm">
+                <div style="margin-bottom: 1.15rem;">
+                    <label for="addSiteName" style="display: block; font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #cbd5e1; margin-bottom: 0.45rem;">Company / Site Name *</label>
+                    <input type="text" id="addSiteName" required placeholder="e.g., KFC — Trinity Walk" style="width: 100%; height: 48px; padding: 0 14px; border-radius: 10px; border: 1px solid rgba(148, 163, 184, 0.35); background: #0f172a; color: #f8fafc; font-size: 0.95rem; box-sizing: border-box;">
+                </div>
+
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 1rem; align-items: start; margin-bottom: 1.15rem;">
+                    <div>
+                        <label for="addSiteRegion" style="display: block; font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #cbd5e1; margin-bottom: 0.45rem;">Region *</label>
+                        <select id="addSiteRegion" required style="width: 100%; height: 48px; padding: 0 12px; border-radius: 10px; border: 1px solid rgba(148, 163, 184, 0.38); background: #0f172a; color: #f8fafc; font-size: 0.92rem; color-scheme: dark; cursor: pointer; box-sizing: border-box;">
+                            <option value="" disabled selected>Select UK Region</option>
+                            <optgroup label="England" style="background: #1e293b; color: #ff7a33;">
+                                <option value="Yorkshire and the Humber" style="background: #0f172a; color: #f8fafc;">Yorkshire and the Humber</option>
+                                <option value="North East" style="background: #0f172a; color: #f8fafc;">North East</option>
+                                <option value="North West" style="background: #0f172a; color: #f8fafc;">North West</option>
+                                <option value="East Midlands" style="background: #0f172a; color: #f8fafc;">East Midlands</option>
+                                <option value="West Midlands" style="background: #0f172a; color: #f8fafc;">West Midlands</option>
+                                <option value="East of England" style="background: #0f172a; color: #f8fafc;">East of England</option>
+                                <option value="London" style="background: #0f172a; color: #f8fafc;">London</option>
+                                <option value="South East" style="background: #0f172a; color: #f8fafc;">South East</option>
+                                <option value="South West" style="background: #0f172a; color: #f8fafc;">South West</option>
+                            </optgroup>
+                            <optgroup label="Scotland" style="background: #1e293b; color: #ff7a33;">
+                                <option value="Scotland" style="background: #0f172a; color: #f8fafc;">Scotland</option>
+                            </optgroup>
+                            <optgroup label="Wales" style="background: #1e293b; color: #ff7a33;">
+                                <option value="Wales" style="background: #0f172a; color: #f8fafc;">Wales</option>
+                            </optgroup>
+                            <optgroup label="Northern Ireland" style="background: #1e293b; color: #ff7a33;">
+                                <option value="Northern Ireland" style="background: #0f172a; color: #f8fafc;">Northern Ireland</option>
+                            </optgroup>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="addSitePostcode" style="display: block; font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #cbd5e1; margin-bottom: 0.45rem;">Site Postcode *</label>
+                        <input type="text" id="addSitePostcode" required placeholder="e.g., WF1 1QS" style="width: 100%; height: 48px; padding: 0 14px; border-radius: 10px; border: 1px solid rgba(148, 163, 184, 0.35); background: #0f172a; color: #f8fafc; font-size: 0.95rem; text-transform: uppercase; box-sizing: border-box;">
+                        <small id="addSitePostcodeStatus" style="display: block; margin-top: 0.38rem; font-size: 0.78rem; line-height: 1.4; min-height: 1.1rem;"></small>
+                    </div>
+                </div>
+
+                <div id="addSiteSubRegionContainer" style="display: none; margin-bottom: 1.15rem;">
+                    <label for="addSiteSubRegion" style="display: block; font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #cbd5e1; margin-bottom: 0.45rem;">Sub-Region / Area</label>
+                    <select id="addSiteSubRegion" style="width: 100%; height: 48px; padding: 0 12px; border-radius: 10px; border: 1px solid rgba(148, 163, 184, 0.38); background: #0f172a; color: #f8fafc; font-size: 0.92rem; color-scheme: dark; cursor: pointer; box-sizing: border-box;">
+                        <option value="" disabled selected>Select Sub-Region / Area</option>
+                    </select>
+                </div>
+
+                <div style="margin-bottom: 1.15rem;">
+                    <label style="display: block; font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #cbd5e1; margin-bottom: 0.5rem;">Monitoring Type</label>
+                    <div style="display: flex; flex-wrap: wrap; gap: 0.65rem;">
+                        <label style="display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.55rem 0.95rem; border-radius: 8px; border: 1px solid rgba(148, 163, 184, 0.3); background: rgba(15, 23, 42, 0.85); color: #f8fafc; font-size: 0.88rem; font-weight: 600; cursor: pointer;">
+                            <input type="radio" name="addSiteMonitoringType" value="Both" checked style="accent-color: #FF5A00;">
+                            Both (Grease &amp; Water)
+                        </label>
+                        <label style="display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.55rem 0.95rem; border-radius: 8px; border: 1px solid rgba(148, 163, 184, 0.3); background: rgba(15, 23, 42, 0.85); color: #f8fafc; font-size: 0.88rem; font-weight: 600; cursor: pointer;">
+                            <input type="radio" name="addSiteMonitoringType" value="Grease" style="accent-color: #FF5A00;">
+                            Grease Only
+                        </label>
+                        <label style="display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.55rem 0.95rem; border-radius: 8px; border: 1px solid rgba(148, 163, 184, 0.3); background: rgba(15, 23, 42, 0.85); color: #f8fafc; font-size: 0.88rem; font-weight: 600; cursor: pointer;">
+                            <input type="radio" name="addSiteMonitoringType" value="Water" style="accent-color: #06b6d4;">
+                            Water Only
+                        </label>
+                    </div>
+                </div>
+
+                <div style="margin-bottom: 1.5rem;">
+                    <label for="addSiteClientEmail" style="display: block; font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #cbd5e1; margin-bottom: 0.45rem;">Client Work Email <span style="color: #64748b; font-weight: 500; text-transform: none;">(Optional)</span></label>
+                    <input type="email" id="addSiteClientEmail" placeholder="e.g., manager@brand.com" style="width: 100%; height: 48px; padding: 0 14px; border-radius: 10px; border: 1px solid rgba(148, 163, 184, 0.35); background: #0f172a; color: #f8fafc; font-size: 0.95rem; box-sizing: border-box;">
+                    <small style="display: block; margin-top: 0.35rem; color: #94a3b8; font-size: 0.78rem;">Optional on initial setup if the site manager isn't available — can be added later from the site card.</small>
+                </div>
+
+                <div style="display: flex; justify-content: flex-end; gap: 0.75rem; border-top: 1px solid rgba(255, 255, 255, 0.08); padding-top: 1.25rem;">
+                    <button type="button" id="cancelAddSiteBtn" class="btn btn-outline" style="padding: 0.65rem 1.25rem; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.2); background: transparent; color: #cbd5e1; font-weight: 600; cursor: pointer;">Cancel</button>
+                    <button type="submit" id="submitAddSiteBtn" class="btn btn-primary" style="padding: 0.65rem 1.5rem; border-radius: 8px; border: none; background: linear-gradient(135deg, #FF5A00, #ff7733); color: #ffffff; font-weight: 700; cursor: pointer;">Create Site &amp; Generate Code &rarr;</button>
+                </div>
+            </form>
+        </div>
+    `;
+
+    document.body.appendChild(modalDiv);
+
+    // Backdrop & Close handlers
+    modalDiv.addEventListener('click', (e) => {
+        if (e.target === modalDiv) window.closeAddSiteModal();
+    });
+    const closeBtn = document.getElementById('closeAddSiteModalBtn');
+    const cancelBtn = document.getElementById('cancelAddSiteBtn');
+    if (closeBtn) closeBtn.addEventListener('click', () => window.closeAddSiteModal());
+    if (cancelBtn) cancelBtn.addEventListener('click', () => window.closeAddSiteModal());
+
+    const regionSel = document.getElementById('addSiteRegion');
+    const subRegionWrap = document.getElementById('addSiteSubRegionContainer');
+    const subRegionSel = document.getElementById('addSiteSubRegion');
+    const postcodeInp = document.getElementById('addSitePostcode');
+    const postcodeStat = document.getElementById('addSitePostcodeStatus');
+    const formEl = document.getElementById('siimAddSiteForm');
+    const errBanner = document.getElementById('addSiteErrorBanner');
+
+    let lastAddSitePostcodeResult = null;
+
+    function renderAddSitePostcodeStatus(result) {
+        if (!postcodeStat) return;
+        if (!result) {
+            postcodeStat.innerHTML = '';
+            return;
+        }
+        if (!result.valid) {
+            postcodeStat.innerHTML = `<span style="color: #ef4444; font-weight: 600;">${escapeHtmlSafe(result.error || 'Postcode not found — please check and try again.')}</span>`;
+            return;
+        }
+        const verifiedLabel = result.area ? `${result.area}, ${result.region}` : result.region;
+        let html = `<span style="color: #22c55e; font-weight: 600;">✓ Verified: ${escapeHtmlSafe(verifiedLabel)}</span>`;
+        if (result.regionMismatch && result.warning) {
+            html += `<span style="display: block; color: #f59e0b; font-weight: 600; margin-top: 0.2rem;">⚠ ${escapeHtmlSafe(result.warning)}</span>`;
+        }
+        postcodeStat.innerHTML = html;
+    }
+
+    async function runAddSitePostcodeCheck() {
+        if (!postcodeInp) return null;
+        const raw = postcodeInp.value.trim().toUpperCase();
+        postcodeInp.value = raw;
+        if (!raw) {
+            lastAddSitePostcodeResult = null;
+            renderAddSitePostcodeStatus(null);
+            return null;
+        }
+        if (postcodeStat) postcodeStat.innerHTML = '<span style="color: #94a3b8;">Checking UK postcode...</span>';
+        const res = await validateSitePostcodeFallback(raw, regionSel ? regionSel.value : '');
+        if (res.valid && res.postcode) {
+            postcodeInp.value = res.postcode;
+        }
+        lastAddSitePostcodeResult = res;
+        renderAddSitePostcodeStatus(res);
+        return res;
+    }
+
+    if (regionSel && subRegionWrap && subRegionSel) {
+        regionSel.addEventListener('change', () => {
+            const subMap = window.UK_SUB_REGIONS || SIIM_FALLBACK_UK_SUB_REGIONS;
+            const areas = subMap[regionSel.value];
+            if (areas && areas.length > 0) {
+                subRegionSel.innerHTML = '<option value="" disabled selected>Select Sub-Region / Area</option>' +
+                    areas.map(a => `<option value="${escapeHtmlSafe(a)}" style="background: #0f172a; color: #f8fafc;">${escapeHtmlSafe(a)}</option>`).join('');
+                subRegionSel.required = true;
+                subRegionWrap.style.display = 'block';
+            } else {
+                subRegionSel.innerHTML = '<option value="" disabled selected>Select Sub-Region / Area</option>';
+                subRegionSel.value = '';
+                subRegionSel.required = false;
+                subRegionWrap.style.display = 'none';
+            }
+            if (lastAddSitePostcodeResult && lastAddSitePostcodeResult.valid) {
+                const normSel = String(regionSel.value || '').trim().toLowerCase();
+                const normRet = String(lastAddSitePostcodeResult.region || '').trim().toLowerCase();
+                lastAddSitePostcodeResult.regionMismatch = !!(normSel && normRet && normSel !== normRet);
+                lastAddSitePostcodeResult.warning = lastAddSitePostcodeResult.regionMismatch
+                    ? `This postcode appears to be in ${lastAddSitePostcodeResult.region} — please double-check your selection.`
+                    : '';
+                renderAddSitePostcodeStatus(lastAddSitePostcodeResult);
+            }
+        });
+    }
+
+    if (postcodeInp) {
+        postcodeInp.addEventListener('input', () => {
+            const s = postcodeInp.selectionStart;
+            const e = postcodeInp.selectionEnd;
+            postcodeInp.value = postcodeInp.value.toUpperCase();
+            if (typeof s === 'number' && typeof e === 'number') {
+                try { postcodeInp.setSelectionRange(s, e); } catch (err) {}
+            }
+            lastAddSitePostcodeResult = null;
+        });
+        postcodeInp.addEventListener('blur', () => {
+            runAddSitePostcodeCheck();
+        });
+    }
+
+    if (formEl) {
+        formEl.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            if (errBanner) errBanner.style.display = 'none';
+
+            const submitBtn = document.getElementById('submitAddSiteBtn');
+            const nameVal = (document.getElementById('addSiteName')?.value || '').trim();
+            const regionVal = (regionSel?.value || '').trim();
+            const subRegionVal = (subRegionWrap && subRegionWrap.style.display !== 'none' && subRegionSel)
+                ? ((subRegionSel.value || '').trim() || null)
+                : null;
+            const rawPostcode = (postcodeInp?.value || '').trim().toUpperCase();
+            const clientEmailVal = (document.getElementById('addSiteClientEmail')?.value || '').trim() || null;
+            const monitoringRadio = formEl.querySelector('input[name="addSiteMonitoringType"]:checked');
+            const monitoringType = monitoringRadio ? monitoringRadio.value : 'Both';
+
+            if (!nameVal || !regionVal || !rawPostcode) {
+                if (errBanner) {
+                    errBanner.textContent = 'Please fill in Company / Site Name, Region, and Site Postcode.';
+                    errBanner.style.display = 'block';
+                }
+                return;
+            }
+
+            if (submitBtn) {
+                submitBtn.disabled = true;
+                submitBtn.textContent = 'Validating Postcode...';
+            }
+
+            try {
+                let pcCheck = lastAddSitePostcodeResult;
+                if (!pcCheck || !pcCheck.valid || pcCheck.postcode.replace(/\s+/g, '') !== rawPostcode.replace(/\s+/g, '')) {
+                    pcCheck = await runAddSitePostcodeCheck();
+                }
+
+                if (!pcCheck || !pcCheck.valid) {
+                    if (submitBtn) {
+                        submitBtn.disabled = false;
+                        submitBtn.textContent = 'Create Site & Generate Code →';
+                    }
+                    if (postcodeInp) postcodeInp.focus();
+                    return;
+                }
+
+                if (!window.supabaseClient) {
+                    throw new Error('Supabase client is not initialized. Please refresh the page.');
+                }
+
+                const normalizedPostcode = pcCheck.postcode || rawPostcode;
+                let siteIdSlug = slugifySiteId(nameVal, normalizedPostcode);
+
+                if (submitBtn) submitBtn.textContent = 'Saving to Supabase...';
+
+                // Do NOT generate site_code in JS — Supabase BEFORE INSERT trigger (trg_generate_site_code) creates it
+                const insertPayload = {
+                    id: siteIdSlug,
+                    name: nameVal,
+                    region: regionVal,
+                    sub_region: subRegionVal,
+                    postcode: normalizedPostcode,
+                    client_email: clientEmailVal
+                };
+
+                let { data: insertedRow, error: insertErr } = await window.supabaseClient
+                    .from('companies')
+                    .insert(insertPayload)
+                    .select()
+                    .single();
+
+                // Retry with unique 4-char suffix if slug ID already exists
+                if (insertErr && insertErr.code === '23505') {
+                    const randSuffix = Math.random().toString(36).substring(2, 6);
+                    insertPayload.id = `${siteIdSlug}-${randSuffix}`;
+                    const retryRes = await window.supabaseClient
+                        .from('companies')
+                        .insert(insertPayload)
+                        .select()
+                        .single();
+                    insertedRow = retryRes.data;
+                    insertErr = retryRes.error;
+                }
+
+                if (insertErr || !insertedRow) {
+                    throw new Error(insertErr?.message || 'Failed to save new site to Supabase companies table.');
+                }
+
+                saveSiteMonitoringType(insertedRow.id, monitoringType);
+
+                // Reset form & close Add Site modal
+                formEl.reset();
+                lastAddSitePostcodeResult = null;
+                renderAddSitePostcodeStatus(null);
+                if (subRegionWrap) subRegionWrap.style.display = 'none';
+                if (subRegionSel) {
+                    subRegionSel.innerHTML = '<option value="" disabled selected>Select Sub-Region / Area</option>';
+                    subRegionSel.required = false;
+                }
+                if (submitBtn) {
+                    submitBtn.disabled = false;
+                    submitBtn.textContent = 'Create Site & Generate Code →';
+                }
+
+                window.closeAddSiteModal();
+
+                // Refresh live companies grid if on systems page
+                if (typeof window.loadSupabaseCompanies === 'function') {
+                    window.loadSupabaseCompanies();
+                }
+
+                // Open confirmation popup showing the DB-generated site_code
+                window.openSiteCodePopup(insertedRow, { isNewlyCreated: true, monitoringType });
+
+            } catch (err) {
+                console.error('SIIM Add New Site error:', err);
+                if (errBanner) {
+                    errBanner.textContent = err.message || 'Unable to create site. Please verify your permissions and try again.';
+                    errBanner.style.display = 'block';
+                }
+                if (submitBtn) {
+                    submitBtn.disabled = false;
+                    submitBtn.textContent = 'Create Site & Generate Code →';
+                }
+            }
+        });
+    }
+};
+
+window.openAddSiteModal = function() {
+    const rawRole = localStorage.getItem('siim_user_role') || localStorage.getItem('heyServiceRole') || '';
+    const role = normalizeUserRole(rawRole);
+    if (role !== 'admin' && role !== 'engineer') return;
+
+    window.injectAddSiteModalHTML();
+    const modal = document.getElementById('siimAddSiteModal');
+    if (modal) {
+        const errBanner = document.getElementById('addSiteErrorBanner');
+        if (errBanner) errBanner.style.display = 'none';
+        modal.style.display = 'flex';
+        modal.classList.add('active');
+    }
+};
+
+window.closeAddSiteModal = function() {
+    const modal = document.getElementById('siimAddSiteModal');
+    if (modal) {
+        modal.style.display = 'none';
+        modal.classList.remove('active');
+    }
+};
+
+window.closeSiteCodeModal = function() {
+    const modal = document.getElementById('siimSiteCodeModal');
+    if (modal) {
+        modal.style.display = 'none';
+        modal.classList.remove('active');
+    }
+};
+
+window.openSiteCodePopup = function(companyOrId, opts = {}) {
+    let company = companyOrId;
+    if (typeof companyOrId === 'string') {
+        company = (window.siimCompaniesCache || []).find(c => String(c.id) === String(companyOrId));
+    }
+    if (!company) return;
+
+    let modal = document.getElementById('siimSiteCodeModal');
+    if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'siimSiteCodeModal';
+        modal.className = 'modal-overlay';
+        modal.style.cssText = 'display: none; position: fixed; inset: 0; width: 100vw; height: 100vh; background: rgba(0, 17, 31, 0.86); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); z-index: 10001; align-items: center; justify-content: center; padding: 1.25rem; box-sizing: border-box;';
+        document.body.appendChild(modal);
+        modal.addEventListener('click', (e) => {
+            if (e.target === modal) window.closeSiteCodeModal();
+        });
+    }
+
+    const siteName = company.name || company.id || 'Registered Facility';
+    const siteCode = company.site_code || 'Pending';
+    const clientEmail = (company.client_email || '').trim();
+    const locationStr = [company.sub_region, company.region, company.postcode].filter(Boolean).join(' • ');
+    const isNew = !!opts.isNewlyCreated;
+
+    const emailSectionHtml = clientEmail
+        ? `
+            <div style="background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(148, 163, 184, 0.2); border-radius: 10px; padding: 1rem; margin-bottom: 1.25rem;">
+                <div style="font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #94a3b8; margin-bottom: 0.35rem;">Assigned Client Email</div>
+                <div style="font-size: 0.95rem; font-weight: 600; color: #e2e8f0; margin-bottom: 0.85rem; word-break: break-all;">📧 ${escapeHtmlSafe(clientEmail)}</div>
+                <a href="${buildSiteCodeMailtoHref(company)}" class="btn btn-primary" style="display: inline-flex; align-items: center; justify-content: center; gap: 0.45rem; width: 100%; padding: 0.7rem 1rem; border-radius: 8px; background: linear-gradient(135deg, #06b6d4, #0284c7); color: #ffffff; font-weight: 700; font-size: 0.9rem; text-decoration: none; box-sizing: border-box;">
+                    ✉️ ${isNew ? 'Send via Email' : 'Send / Resend via Email'}
+                </a>
+            </div>
+        `
+        : `
+            <div style="background: rgba(245, 158, 11, 0.08); border: 1px solid rgba(245, 158, 11, 0.3); border-radius: 10px; padding: 1rem; margin-bottom: 1.25rem;">
+                <div style="font-size: 0.82rem; font-weight: 700; color: #fbbf24; margin-bottom: 0.55rem;">No Client Email Saved Yet</div>
+                <form id="inlineAddClientEmailForm" style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+                    <input type="email" id="inlineClientEmailInput" required placeholder="Enter client manager email..." style="flex: 1; min-width: 190px; height: 42px; padding: 0 12px; border-radius: 8px; border: 1px solid rgba(148, 163, 184, 0.35); background: #0f172a; color: #f8fafc; font-size: 0.88rem; box-sizing: border-box;">
+                    <button type="submit" id="saveInlineClientEmailBtn" style="height: 42px; padding: 0 1rem; border-radius: 8px; border: none; background: #FF5A00; color: #ffffff; font-weight: 700; font-size: 0.86rem; cursor: pointer;">Save Email</button>
+                </form>
+                <small id="inlineEmailFeedback" style="display: block; margin-top: 0.4rem; font-size: 0.78rem;"></small>
+            </div>
+        `;
+
+    modal.innerHTML = `
+        <div class="modal-content glass-modal" style="background: #0b1622; border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 16px; width: 100%; max-width: 500px; padding: 2rem; box-shadow: 0 24px 60px rgba(0,0,0,0.8); position: relative; color: #f8fafc; box-sizing: border-box;">
+            <button type="button" id="closeSiteCodeModalBtn" class="modal-close-btn" aria-label="Close modal" style="position: absolute; top: 1rem; right: 1.15rem; background: none; border: none; color: #94a3b8; font-size: 1.75rem; cursor: pointer; line-height: 1;">&times;</button>
+
+            <span style="display: inline-block; padding: 0.3rem 0.7rem; border-radius: 20px; font-size: 0.72rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; margin-bottom: 0.75rem; ${isNew ? 'background: rgba(34,197,94,0.16); color: #4ade80; border: 1px solid rgba(34,197,94,0.35);' : 'background: rgba(255,90,0,0.16); color: #ff7a33; border: 1px solid rgba(255,90,0,0.35);'}">
+                ${isNew ? '✓ Site Created in Supabase' : 'Facility Access Code'}
+            </span>
+
+            <h2 style="font-size: 1.35rem; font-weight: 800; color: #ffffff; margin: 0 0 0.25rem 0;">${escapeHtmlSafe(siteName)}</h2>
+            ${locationStr ? `<p style="font-size: 0.84rem; color: #94a3b8; margin: 0 0 1.25rem 0;">📍 ${escapeHtmlSafe(locationStr)}</p>` : '<div style="margin-bottom: 1.25rem;"></div>'}
+
+            <div style="background: #0f172a; border: 1px solid rgba(0, 229, 255, 0.35); border-radius: 12px; padding: 1.15rem; text-align: center; margin-bottom: 1rem;">
+                <div style="font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #94a3b8; margin-bottom: 0.45rem;">Database-Generated Site Code</div>
+                <div style="display: flex; align-items: center; justify-content: center; gap: 0.75rem; flex-wrap: wrap;">
+                    <code id="siteCodeValueDisplay" style="font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1.45rem; font-weight: 800; letter-spacing: 2px; color: #38bdf8;">${escapeHtmlSafe(siteCode)}</code>
+                    <button type="button" id="copySiteCodeBtn" style="padding: 0.45rem 0.85rem; border-radius: 8px; border: 1px solid rgba(56, 189, 248, 0.5); background: rgba(56, 189, 248, 0.12); color: #38bdf8; font-weight: 700; font-size: 0.82rem; cursor: pointer;">Copy Code</button>
+                </div>
+            </div>
+
+            <p style="font-size: 0.83rem; color: #94a3b8; line-height: 1.5; margin: 0 0 1.25rem 0;">
+                Clients will use this <strong>Site Code</strong> when creating their SIIM account so their login links securely to this facility.
+            </p>
+
+            ${emailSectionHtml}
+
+            <div style="display: flex; justify-content: flex-end;">
+                <button type="button" id="doneSiteCodeBtn" style="padding: 0.6rem 1.35rem; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.2); background: transparent; color: #e2e8f0; font-weight: 600; cursor: pointer;">Done</button>
+            </div>
+        </div>
+    `;
+
+    modal.style.display = 'flex';
+    modal.classList.add('active');
+
+    const closeBtn = document.getElementById('closeSiteCodeModalBtn');
+    const doneBtn = document.getElementById('doneSiteCodeBtn');
+    if (closeBtn) closeBtn.addEventListener('click', () => window.closeSiteCodeModal());
+    if (doneBtn) doneBtn.addEventListener('click', () => window.closeSiteCodeModal());
+
+    const copyBtn = document.getElementById('copySiteCodeBtn');
+    if (copyBtn) {
+        copyBtn.addEventListener('click', () => {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(siteCode).catch(() => {});
+            }
+            copyBtn.textContent = '✓ Copied!';
+            copyBtn.style.color = '#4ade80';
+            copyBtn.style.borderColor = 'rgba(74, 222, 128, 0.55)';
+            setTimeout(() => {
+                copyBtn.textContent = 'Copy Code';
+                copyBtn.style.color = '#38bdf8';
+                copyBtn.style.borderColor = 'rgba(56, 189, 248, 0.5)';
+            }, 2000);
+        });
+    }
+
+    const inlineForm = document.getElementById('inlineAddClientEmailForm');
+    if (inlineForm) {
+        inlineForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const emailInp = document.getElementById('inlineClientEmailInput');
+            const saveBtn = document.getElementById('saveInlineClientEmailBtn');
+            const feedback = document.getElementById('inlineEmailFeedback');
+            const newEmail = (emailInp?.value || '').trim();
+            if (!newEmail) return;
+
+            if (saveBtn) {
+                saveBtn.disabled = true;
+                saveBtn.textContent = 'Saving...';
+            }
+            if (feedback) feedback.innerHTML = '';
+
+            try {
+                if (!window.supabaseClient) throw new Error('Supabase client not initialized.');
+                const { data: updated, error: updateErr } = await window.supabaseClient
+                    .from('companies')
+                    .update({ client_email: newEmail })
+                    .eq('id', company.id)
+                    .select()
+                    .single();
+
+                if (updateErr) throw updateErr;
+
+                const refreshedCompany = updated || { ...company, client_email: newEmail };
+                const idx = (window.siimCompaniesCache || []).findIndex(c => String(c.id) === String(company.id));
+                if (idx >= 0) window.siimCompaniesCache[idx] = refreshedCompany;
+
+                if (typeof window.showToast === 'function') {
+                    window.showToast(`✓ Saved client email for ${siteName}`);
+                }
+                if (typeof window.loadSupabaseCompanies === 'function') {
+                    window.loadSupabaseCompanies();
+                }
+                window.openSiteCodePopup(refreshedCompany, { isNewlyCreated: false });
+            } catch (err) {
+                console.error('SIIM update client_email error:', err);
+                if (feedback) {
+                    feedback.innerHTML = `<span style="color: #ef4444;">${escapeHtmlSafe(err.message || 'Failed to save client email.')}</span>`;
+                }
+                if (saveBtn) {
+                    saveBtn.disabled = false;
+                    saveBtn.textContent = 'Save Email';
+                }
+            }
+        });
+    }
+};
+
+window.loadSupabaseCompanies = async function() {
+    const section = document.getElementById('registeredCompaniesSection');
+    const grid = document.getElementById('registeredCompaniesGrid');
+    const countEl = document.getElementById('registeredCompaniesCount');
+    if (!section || !grid) return;
+
+    const rawRole = localStorage.getItem('siim_user_role') || localStorage.getItem('heyServiceRole') || '';
+    const role = normalizeUserRole(rawRole);
+
+    // Strictly Admin & Engineer only
+    if (role !== 'admin' && role !== 'engineer') {
+        section.style.display = 'none';
+        return;
+    }
+
+    section.style.display = 'block';
+
+    const addBtn = document.getElementById('systemsAddNewSiteBtn');
+    if (addBtn && !addBtn.dataset.boundAddSite) {
+        addBtn.dataset.boundAddSite = '1';
+        addBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            window.openAddSiteModal();
+        });
+    }
+
+    if (!window.supabaseClient) {
+        grid.innerHTML = '<div style="grid-column: 1 / -1; color: #94a3b8; padding: 1.5rem; background: rgba(15,23,42,0.7); border-radius: 12px; border: 1px solid rgba(255,255,255,0.08);">Connecting to Supabase registry...</div>';
+        return;
+    }
+
+    try {
+        let res = await window.supabaseClient
+            .from('companies')
+            .select('*')
+            .order('created_at', { ascending: false });
+
+        if (res.error) {
+            res = await window.supabaseClient.from('companies').select('*');
+        }
+
+        if (res.error) throw res.error;
+
+        const companies = Array.isArray(res.data) ? res.data : [];
+        window.siimCompaniesCache = companies;
+        if (countEl) countEl.textContent = companies.length;
+
+        if (companies.length === 0) {
+            grid.innerHTML = `
+                <div style="grid-column: 1 / -1; text-align: center; padding: 2.5rem 1.5rem; background: rgba(15, 23, 42, 0.75); border: 1px dashed rgba(148, 163, 184, 0.3); border-radius: 14px; color: #94a3b8;">
+                    <p style="margin: 0 0 0.75rem 0; font-size: 0.98rem; color: #e2e8f0; font-weight: 600;">No registered client sites in Supabase yet.</p>
+                    <p style="margin: 0; font-size: 0.85rem;">Click <strong>+ Add New Site</strong> above to register your first monitored facility and generate its Site Code.</p>
+                </div>
+            `;
+            return;
+        }
+
+        const monMap = getSiteMonitoringTypesMap();
+
+        grid.innerHTML = companies.map(company => {
+            const name = company.name || company.id;
+            const locParts = [company.sub_region, company.region, company.postcode].filter(Boolean);
+            const locStr = locParts.length > 0 ? locParts.join(' • ') : 'UK Monitored Facility';
+            const hasEmail = !!(company.client_email && String(company.client_email).trim());
+            const monType = monMap[company.id] || 'Grease & Water';
+
+            const emailBadgeHtml = hasEmail
+                ? `<span style="display: inline-flex; align-items: center; gap: 0.3rem; font-size: 0.76rem; color: #94a3b8; word-break: break-all;">📧 ${escapeHtmlSafe(company.client_email)}</span>`
+                : `<span style="display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.22rem 0.6rem; border-radius: 999px; font-size: 0.72rem; font-weight: 700; background: rgba(245, 158, 11, 0.14); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.35);">No Client Email</span>`;
+
+            return `
+                <div class="registered-company-card" style="background: rgba(15, 23, 42, 0.82); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 14px; padding: 1.35rem 1.4rem; display: flex; flex-direction: column; justify-content: space-between; gap: 1rem;">
+                    <div>
+                        <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem; margin-bottom: 0.45rem;">
+                            <h3 style="font-size: 1.12rem; font-weight: 800; color: #ffffff; margin: 0; line-height: 1.3;">${escapeHtmlSafe(name)}</h3>
+                            <span style="flex-shrink: 0; padding: 0.22rem 0.55rem; border-radius: 6px; font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; background: rgba(6, 182, 212, 0.14); color: #38bdf8; border: 1px solid rgba(6, 182, 212, 0.3);">${escapeHtmlSafe(monType)}</span>
+                        </div>
+                        <p style="font-size: 0.84rem; color: #94a3b8; margin: 0 0 0.8rem 0;">📍 ${escapeHtmlSafe(locStr)}</p>
+                        <div>${emailBadgeHtml}</div>
+                    </div>
+
+                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; border-top: 1px solid rgba(255, 255, 255, 0.08); padding-top: 0.9rem;">
+                        <span style="font-size: 0.74rem; color: #64748b; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;">ID: ${escapeHtmlSafe(company.id)}</span>
+                        <button type="button" class="btn-view-site-code" data-company-id="${escapeHtmlSafe(company.id)}" style="padding: 0.48rem 0.9rem; border-radius: 8px; border: 1px solid rgba(255, 90, 0, 0.5); background: rgba(255, 90, 0, 0.14); color: #ff7a33; font-weight: 700; font-size: 0.8rem; cursor: pointer; white-space: nowrap;">
+                            View / Copy Code
+                        </button>
+                    </div>
+                </div>
+            `;
+        }).join('');
+
+        grid.querySelectorAll('.btn-view-site-code').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                e.preventDefault();
+                const cId = btn.getAttribute('data-company-id');
+                if (cId) window.openSiteCodePopup(cId);
+            });
+        });
+
+    } catch (err) {
+        console.warn('SIIM loadSupabaseCompanies error:', err);
+        grid.innerHTML = `<div style="grid-column: 1 / -1; color: #fca5a5; padding: 1.25rem; background: rgba(127, 29, 29, 0.25); border: 1px solid rgba(239, 68, 68, 0.35); border-radius: 12px; font-size: 0.88rem;">Unable to load registered companies from Supabase: ${escapeHtmlSafe(err.message || 'Check RLS policy on public.companies')}</div>`;
+    }
+};
+
+// Auto-load registered Supabase companies on systems page for Admin/Engineer
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => {
+        if (document.getElementById('registeredCompaniesSection')) {
+            window.loadSupabaseCompanies();
+        }
+    });
+} else {
+    if (document.getElementById('registeredCompaniesSection')) {
+        window.loadSupabaseCompanies();
+    }
+}
+
 
 

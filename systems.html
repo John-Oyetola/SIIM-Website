@@ -88,6 +88,22 @@
 
         </div>
 
+        <!-- Registered Client Sites Section (Admin & Engineer Only — Synced with Supabase public.companies) -->
+        <section id="registeredCompaniesSection" style="display: none; margin-top: 3.5rem;">
+            <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 1.5rem; border-bottom: 1px solid rgba(255, 255, 255, 0.1); padding-bottom: 1rem;">
+                <div>
+                    <span style="color: #FF5A00; font-size: 0.78rem; font-weight: 800; text-transform: uppercase; letter-spacing: 1.5px; display: block; margin-bottom: 0.25rem;">LIVE SUPABASE REGISTRY</span>
+                    <h2 style="font-size: 1.5rem; font-weight: 800; color: #ffffff; margin: 0;">Registered Client Sites (<span id="registeredCompaniesCount">0</span>)</h2>
+                </div>
+                <button type="button" id="systemsAddNewSiteBtn" class="btn btn-primary" style="padding: 0.65rem 1.25rem; font-size: 0.9rem; font-weight: 700; border-radius: 10px; background: linear-gradient(135deg, #FF5A00, #ff7733); border: none; color: #ffffff; cursor: pointer;">
+                    + Add New Site
+                </button>
+            </div>
+            <div id="registeredCompaniesGrid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 1.25rem;">
+                <!-- Dynamically populated from Supabase public.companies -->
+            </div>
+        </section>
+
     </main>
 
     <!-- Full SIIM Multi-Column Footer -->
@@ -141,8 +157,8 @@
     <!-- Supabase CDN + Auth Scripts -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="js/supabase-config.js"></script>
-    <script src="js/auth.js?v=29"></script>
-    <script src="js/main.js?v=29"></script>
+    <script src="js/auth.js?v=30"></script>
+    <script src="js/main.js?v=30"></script>
     <script>
         // Enforce Strict Protected Portal Security Gate
         (function enforceSystemsGate() {
